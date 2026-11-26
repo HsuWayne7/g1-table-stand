@@ -11,6 +11,9 @@ from isaaclab.app import AppLauncher
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--policy", default=None, help="Exported JIT policy.pt")
+parser.add_argument("--vision", action="store_true", help="Use the vision task (goal from simulated perception).")
+parser.add_argument("--perception_check", action="store_true",
+                    help="(with --vision) Stand still 0.6 s and check the perceived goal against the true goal.")
 parser.add_argument("--default_pose_height", action="store_true",
                     help="Instead of a policy, hold the default pose (zero action) for 0.4 s and print pelvis height.")
 parser.add_argument("--num_envs", type=int, default=128)
@@ -26,8 +29,9 @@ from isaaclab.utils.math import quat_apply, quat_apply_inverse, wrap_to_pi
 
 from humanoid_table.mdp import goal as table_mdp
 from humanoid_table.table_stand_env_cfg import TableStandEnvCfg_PLAY
+from humanoid_table.table_stand_vision_env_cfg import TableStandVisionEnvCfg_PLAY
 
-cfg = TableStandEnvCfg_PLAY()
+cfg = TableStandVisionEnvCfg_PLAY() if args_cli.vision else TableStandEnvCfg_PLAY()
 cfg.scene.num_envs = args_cli.num_envs
 cfg.seed = args_cli.seed
 cfg.events.reset_base.params["radius_range"] = (0.5, 4.0)
@@ -50,6 +54,28 @@ def feet_in_pelvis_frame():
     return pl[:, 0] - pr[:, 0], pl[:, 1] - pr[:, 1]
 
 
+if args_cli.perception_check:
+    obs, _ = env.reset()
+    act = torch.zeros(N, env.action_manager.total_action_dim, device=dev)
+    p = env._table_perception
+    with torch.inference_mode():
+        for k in range(30):  # 0.6 s
+            obs, *_ = env.step(act)
+            if k in (2, 4, 5, 10, 29):
+                pos_b, _, h = table_mdp.goal_errors(env, "pose_command")
+                out = p.out
+                seen = out[:, 4] > 0.5
+                err_xy = (out[:, :2] - pos_b).norm(dim=1)
+                err_yaw = torch.rad2deg(wrap_to_pi(out[:, 2] - h)).abs()
+                g = obs["policy"]
+                print(f"step {k+1:2d}: visible {out[:,3].mean()*100:4.0f}%  seen {seen.float().mean()*100:4.0f}%  "
+                      f"| seen envs: goal err xy {err_xy[seen].mean() if seen.any() else float('nan'):.3f} m, "
+                      f"yaw {err_yaw[seen].mean() if seen.any() else float('nan'):.1f} deg "
+                      f"| unseen envs max |goal obs| {out[~seen, :3].abs().max() if (~seen).any() else 0:.3f} "
+                      f"| policy obs dim {g.shape[1]}")
+    env.close()
+    simulation_app.close()
+    raise SystemExit
 if args_cli.default_pose_height:
     # zero action = leg PD targets at the default pose; robots stand on the ground until they start tipping (~0.9 s)
     env.reset()
@@ -110,6 +136,7 @@ walk_n = torch.zeros(N, device=dev)
 hipyaw_sum = torch.zeros(N, 2, device=dev)
 pose_stats = {k: [] for k in ("z_walk", "z_stand", "knee_walk", "knee_stand", "dx_stand", "w_stand")}
 toe_at_reset = None
+fs_rec = torch.full((N,), float("nan"), device=dev)
 term_names = ["time_out", "table_contact", "torso_contact", "fell"]
 
 with torch.inference_mode():
@@ -144,6 +171,8 @@ with torch.inference_mode():
         fdx, fw = feet_in_pelvis_frame()
         pose_stats["dx_stand"].append(fdx[standing]); pose_stats["w_stand"].append(fw[standing])
 
+        if args_cli.vision:  # copy before the step: finished envs are reset (and cleared) inside env.step
+            fs_rec[live] = env._table_perception.first_seen_t[live]
         act = policy(obs["policy"])
         obs, _, term, trunc, _ = env.step(act)
         new = (term | trunc) & ~done
@@ -208,6 +237,11 @@ if dxs.numel():
 edges = [0.0, 0.1, 0.2, 0.25, 0.3, 0.4, 0.5, 1.0, 99.0]
 hist = "  ".join(f"{a:.2f}-{b:.2f}:{int(((fd >= a) & (fd < b)).sum())}" for a, b in zip(edges[:-1], edges[1:]))
 print(f"final dist histogram  : {hist}")
+if args_cli.vision:
+    fs = fs_rec.cpu()
+    ok = ~torch.isnan(fs)
+    print(f"perception            : saw the table in {ok.float().mean()*100:.0f}% of episodes, "
+          f"first seen after {fs[ok].mean():.2f} s (median {fs[ok].median():.2f} s, max {fs[ok].max():.2f} s)")
 print("==============================================")
 
 env.close()

@@ -18,4 +18,5 @@ from .rewards import (  # noqa: F401
     position_tanh,
     stand_still_near,
 )
+from .perception import perceived_goal, reset_perception  # noqa: F401
 from .terminations import table_contact  # noqa: F401

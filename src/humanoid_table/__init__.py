@@ -10,14 +10,20 @@ import sys
 import gymnasium as gym
 
 _TASKS = {
-    "Isaac-G1-TableStand-v0": "TableStandEnvCfg",
-    "Isaac-G1-TableStand-Play-v0": "TableStandEnvCfg_PLAY",
+    "Isaac-G1-TableStand-v0": ("table_stand_env_cfg:TableStandEnvCfg", "TableStandPPORunnerCfg"),
+    "Isaac-G1-TableStand-Play-v0": ("table_stand_env_cfg:TableStandEnvCfg_PLAY", "TableStandPPORunnerCfg"),
+    # actor gets the goal only from simulated onboard perception (head camera + odometry)
+    "Isaac-G1-TableStand-Vision-v0": ("table_stand_vision_env_cfg:TableStandVisionEnvCfg", "TableStandVisionPPORunnerCfg"),
+    "Isaac-G1-TableStand-Vision-Play-v0": (
+        "table_stand_vision_env_cfg:TableStandVisionEnvCfg_PLAY",
+        "TableStandVisionPPORunnerCfg",
+    ),
 }
 
 
 def register() -> list[str]:
     """Register the tasks. Returns the command-line args untouched (format expected by train.py / play.py)."""
-    for task_id, cfg_name in _TASKS.items():
+    for task_id, (env_cfg, runner_cfg) in _TASKS.items():
         if task_id in gym.registry:
             continue
         gym.register(
@@ -25,8 +31,8 @@ def register() -> list[str]:
             entry_point="isaaclab.envs:ManagerBasedRLEnv",
             disable_env_checker=True,
             kwargs={
-                "env_cfg_entry_point": f"humanoid_table.table_stand_env_cfg:{cfg_name}",
-                "rsl_rl_cfg_entry_point": "humanoid_table.agents.rsl_rl_ppo_cfg:TableStandPPORunnerCfg",
+                "env_cfg_entry_point": f"humanoid_table.{env_cfg}",
+                "rsl_rl_cfg_entry_point": f"humanoid_table.agents.rsl_rl_ppo_cfg:{runner_cfg}",
             },
         )
     return sys.argv[1:]
