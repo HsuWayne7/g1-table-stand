@@ -1,0 +1,19 @@
+"""Custom MDP terms for the G1 table-stand task."""
+
+from .curriculums import StartRadiusCurriculum  # noqa: F401
+from .events import hold_default_joint_targets, reset_root_around_goal  # noqa: F401
+from .observations import feet_contact_forces, goal_pose_rel  # noqa: F401
+from .rewards import (  # noqa: F401
+    body_upright_l2,
+    feet_yaw_align_l2,
+    feet_air_time_far,
+    goal_velocity_tracking,
+    heading_tracking,
+    heading_error_near,
+    joint_deviation_near,
+    position_final_window,
+    position_progress,
+    position_tanh,
+    stand_still_near,
+)
+from .terminations import table_contact  # noqa: F401

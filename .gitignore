@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+# models and training logs stay in /home/wayne/IsaacLab/logs (too large for git); paths are in docs/EXPERIMENTS.md
+*.pt
+*.onnx
+*.onnx.data
+logs/
+outputs/
+*.log
