@@ -8,7 +8,7 @@ import torch
 
 from isaaclab.managers import ManagerTermBase, SceneEntityCfg
 
-from isaaclab.utils.math import quat_apply, quat_apply_inverse, wrap_to_pi
+from isaaclab.utils.math import quat_apply, quat_apply_inverse, wrap_to_pi, yaw_quat
 
 from .goal import goal_errors
 
@@ -156,3 +156,41 @@ def feet_yaw_align_l2(env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg) -> torc
     foot_yaw = torch.atan2(fwd[..., 1], fwd[..., 0])
     err = wrap_to_pi(foot_yaw - asset.data.heading_w.torch.unsqueeze(1))
     return torch.sum(torch.square(err), dim=1)
+
+
+def joint_deviation_final_window(
+    env: ManagerBasedRLEnv, window_s: float, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")
+) -> torch.Tensor:
+    """Sum |q - q_default| over the selected joints, only in the last ``window_s`` seconds of the episode.
+
+    Time-gated instead of distance-gated, so it does not create a "wall" at some distance from the goal.
+    """
+    robot = env.scene[asset_cfg.name]
+    ids = asset_cfg.joint_ids
+    dev = robot.data.joint_pos.torch[:, ids] - robot.data.default_joint_pos.torch[:, ids]
+    remaining = env.max_episode_length_s - env.episode_length_buf * env.step_dt
+    return torch.sum(dev.abs(), dim=1) * (remaining <= window_s)
+
+
+def feet_stance_near(
+    env: ManagerBasedRLEnv,
+    near_dist: float,
+    stance_width: float,
+    command_name: str,
+    asset_cfg: SceneEntityCfg,
+) -> torch.Tensor:
+    """Near the goal, feet side by side: (dx_LR)^2 + (width - stance_width)^2 in the pelvis yaw frame.
+
+    ``asset_cfg.body_names`` must list the left foot first, then the right foot. Only when closer than
+    ``near_dist`` (walking needs the feet to be apart front/back).
+    """
+    _, dist, _ = goal_errors(env, command_name)
+    robot = env.scene[asset_cfg.name]
+    ids = asset_cfg.body_ids
+    p = robot.data.body_link_pos_w.torch[:, ids] - robot.data.root_pos_w.torch[:, None, :]
+    q = yaw_quat(robot.data.root_link_quat_w.torch)
+    p_l = quat_apply_inverse(q, p[:, 0])
+    p_r = quat_apply_inverse(q, p[:, 1])
+    dx = p_l[:, 0] - p_r[:, 0]
+    width = p_l[:, 1] - p_r[:, 1]
+    return (torch.square(dx) + torch.square(width - stance_width)) * (dist < near_dist)

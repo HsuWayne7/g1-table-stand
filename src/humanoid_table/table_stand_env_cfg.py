@@ -247,13 +247,23 @@ class RewardsCfg:
     stand_still_near = RewTerm(
         func=table_mdp.stand_still_near, weight=-1.0, params={"near_dist": 0.08, "command_name": "pose_command"}
     )
-    joint_deviation_near = RewTerm(
-        func=table_mdp.joint_deviation_near,
-        weight=-0.2,
+    # back to the default stance in the last 3 s (time-gated, no distance "wall")
+    joint_deviation_final = RewTerm(
+        func=table_mdp.joint_deviation_final_window,
+        weight=-0.5,
+        params={"window_s": 3.0, "asset_cfg": SceneEntityCfg("robot", joint_names=LEG_JOINTS)},
+    )
+    # feet side by side near the goal (default pose: dx 0 cm, width 23.6 cm, measured)
+    feet_stance = RewTerm(
+        func=table_mdp.feet_stance_near,
+        weight=-5.0,
         params={
-            "near_dist": 0.08,
+            "near_dist": 0.3,
+            "stance_width": 0.236,
             "command_name": "pose_command",
-            "asset_cfg": SceneEntityCfg("robot", joint_names=LEG_JOINTS),
+            "asset_cfg": SceneEntityCfg(
+                "robot", body_names=["left_ankle_roll_link", "right_ankle_roll_link"], preserve_order=True
+            ),
         },
     )
     feet_air_time = RewTerm(

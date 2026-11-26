@@ -37,6 +37,19 @@ dev = env.device
 N = env.num_envs
 
 robot = env.scene["robot"]
+from isaaclab.utils.math import yaw_quat
+
+
+def feet_in_pelvis_frame():
+    """(dx, width): left-minus-right foot position in the pelvis yaw frame. dx > 0 = left foot ahead."""
+    ids = [robot.find_bodies("left_ankle_roll_link")[0][0], robot.find_bodies("right_ankle_roll_link")[0][0]]
+    p = robot.data.body_link_pos_w.torch[:, ids] - robot.data.root_pos_w.torch[:, None, :]
+    q = yaw_quat(robot.data.root_link_quat_w.torch)
+    pl = quat_apply_inverse(q, p[:, 0])
+    pr = quat_apply_inverse(q, p[:, 1])
+    return pl[:, 0] - pr[:, 0], pl[:, 1] - pr[:, 1]
+
+
 if args_cli.default_pose_height:
     # zero action = leg PD targets at the default pose; robots stand on the ground until they start tipping (~0.9 s)
     env.reset()
@@ -48,6 +61,8 @@ if args_cli.default_pose_height:
             if k >= 10:
                 zs.append(robot.data.root_pos_w.torch[:, 2].clone())
     z = torch.stack(zs).mean(0)
+    fdx, fw = feet_in_pelvis_frame()
+    print(f"\nDEFAULT POSE feet: left-ahead dx {fdx.mean()*100:.1f} cm, width {fw.mean()*100:.1f} cm")
     print(f"\nDEFAULT POSE pelvis height (0.2-0.4 s, zero action): mean {z.mean():.3f} m, min {z.min():.3f}, max {z.max():.3f}")
     env.close()
     simulation_app.close()
@@ -93,7 +108,7 @@ toe_sum = torch.zeros(N, 2, device=dev)
 toe_walk_sum = torch.zeros(N, 2, device=dev)
 walk_n = torch.zeros(N, device=dev)
 hipyaw_sum = torch.zeros(N, 2, device=dev)
-pose_stats = {k: [] for k in ("z_walk", "z_stand", "knee_walk", "knee_stand")}
+pose_stats = {k: [] for k in ("z_walk", "z_stand", "knee_walk", "knee_stand", "dx_stand", "w_stand")}
 toe_at_reset = None
 term_names = ["time_out", "table_contact", "torso_contact", "fell"]
 
@@ -126,6 +141,8 @@ with torch.inference_mode():
         knee = torch.rad2deg(robot.data.joint_pos.torch[:, knee_ids]).mean(dim=1)
         pose_stats["z_walk"].append(z[walking]); pose_stats["z_stand"].append(z[standing])
         pose_stats["knee_walk"].append(knee[walking]); pose_stats["knee_stand"].append(knee[standing])
+        fdx, fw = feet_in_pelvis_frame()
+        pose_stats["dx_stand"].append(fdx[standing]); pose_stats["w_stand"].append(fw[standing])
 
         act = policy(obs["policy"])
         obs, _, term, trunc, _ = env.step(act)
@@ -182,6 +199,12 @@ def _pm(k):
 knee_default = torch.rad2deg(robot.data.default_joint_pos.torch[0, knee_ids]).mean().item()
 print(f"pelvis height (m)     : walking {_pm('z_walk')}, standing {_pm('z_stand')}")
 print(f"knee angle (deg)      : walking {_pm('knee_walk')}, standing {_pm('knee_stand')}  (default {knee_default:.1f})")
+dxs = torch.cat(pose_stats["dx_stand"]) * 100
+ws = torch.cat(pose_stats["w_stand"]) * 100
+if dxs.numel():
+    print(f"feet while standing   : left-ahead dx mean {dxs.mean():.1f} cm (|dx| {dxs.abs().mean():.1f}), "
+          f"left ahead in {(dxs > 3).float().mean()*100:.0f}% / right ahead in {(dxs < -3).float().mean()*100:.0f}% of samples, "
+          f"width {ws.mean():.1f} cm")
 edges = [0.0, 0.1, 0.2, 0.25, 0.3, 0.4, 0.5, 1.0, 99.0]
 hist = "  ".join(f"{a:.2f}-{b:.2f}:{int(((fd >= a) & (fd < b)).sum())}" for a, b in zip(edges[:-1], edges[1:]))
 print(f"final dist histogram  : {hist}")
