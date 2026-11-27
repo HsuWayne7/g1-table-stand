@@ -18,6 +18,12 @@ _TASKS = {
         "table_stand_vision_env_cfg:TableStandVisionEnvCfg_PLAY",
         "TableStandVisionPPORunnerCfg",
     ),
+    # "pure vision": student sees a head depth image + proprioception, distilled from the vis1 teacher
+    "Isaac-G1-TableStand-Depth-v0": ("table_stand_depth_env_cfg:TableStandDepthEnvCfg", "TableStandDepthDistillationRunnerCfg"),
+    "Isaac-G1-TableStand-Depth-Play-v0": (
+        "table_stand_depth_env_cfg:TableStandDepthEnvCfg_PLAY",
+        "TableStandDepthDistillationRunnerCfg",
+    ),
 }
 
 

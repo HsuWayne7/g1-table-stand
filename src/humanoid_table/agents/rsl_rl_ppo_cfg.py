@@ -43,3 +43,53 @@ class TableStandPPORunnerCfg(RslRlOnPolicyRunnerCfg):
 @configclass
 class TableStandVisionPPORunnerCfg(TableStandPPORunnerCfg):
     experiment_name = "g1_table_stand_vision"
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Depth-image student, trained by distillation from the vis1 teacher
+# ---------------------------------------------------------------------------------------------------------------
+from isaaclab_rl.rsl_rl import (  # noqa: E402
+    RslRlCNNModelCfg,
+    RslRlDistillationAlgorithmCfg,
+    RslRlDistillationRunnerCfg,
+)
+
+
+@configclass
+class TableStandDepthDistillationRunnerCfg(RslRlDistillationRunnerCfg):
+    num_steps_per_env = 24
+    max_iterations = 1500
+    save_interval = 100
+    # same experiment folder as vis1, so the teacher checkpoint can be found by load_run
+    experiment_name = "g1_table_stand_vision"
+    load_run = "2026-11-26_15-05-07_vis1"
+    load_checkpoint = "model_2999.pt"
+    empirical_normalization = False
+    policy = None  # deprecated field (rsl-rl < 4); student/teacher below are used
+    obs_groups = {"teacher": ["policy"], "student": ["student", "depth"]}
+    # teacher must match the vis1 actor exactly (it is loaded from vis1's actor_state_dict)
+    teacher = RslRlMLPModelCfg(
+        hidden_dims=[256, 128, 128],
+        activation="elu",
+        obs_normalization=False,
+        distribution_cfg=RslRlMLPModelCfg.GaussianDistributionCfg(init_std=1.0),
+    )
+    student = RslRlCNNModelCfg(
+        hidden_dims=[256, 128, 128],
+        activation="elu",
+        obs_normalization=False,
+        distribution_cfg=RslRlCNNModelCfg.GaussianDistributionCfg(init_std=0.1),
+        cnn_cfg=RslRlCNNModelCfg.CNNCfg(
+            output_channels=[16, 32, 32],
+            kernel_size=[5, 3, 3],
+            stride=[2, 2, 2],
+            activation="elu",
+        ),
+    )
+    algorithm = RslRlDistillationAlgorithmCfg(
+        num_learning_epochs=2,
+        learning_rate=5.0e-4,
+        gradient_length=15,
+        max_grad_norm=1.0,
+        loss_type="mse",
+    )

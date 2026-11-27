@@ -1,0 +1,123 @@
+"""Depth-image version ("pure vision"): the student policy sees only a head depth image + proprioception.
+
+Trained by distillation (student imitates a teacher):
+* teacher = vis1 policy (simulated table detector + odometry), observation group ``policy`` (training only)
+* student = CNN on the depth image (group ``depth``) + proprioception without any goal information (group ``student``)
+
+Depth camera: ray-cast (no rendering) D435-like camera on ``head_link``, pitched down 30 deg, HFOV 87 deg,
+VFOV 58 deg, 64x40 pixels, sees the floor, the table and the cube (not the robot itself).
+"""
+
+import math
+
+from isaaclab.managers import ObservationGroupCfg as ObsGroup
+from isaaclab.managers import ObservationTermCfg as ObsTerm
+from isaaclab.managers import SceneEntityCfg
+from isaaclab.sensors import MultiMeshRayCasterCameraCfg
+from isaaclab.sensors.ray_caster import patterns
+from isaaclab.utils.configclass import configclass
+from isaaclab.utils.noise import UniformNoiseCfg as Unoise
+
+import isaaclab_tasks.manager_based.locomotion.velocity.mdp as mdp
+
+from . import mdp as table_mdp
+from .table_stand_env_cfg import EPISODE_S, _OBS_JOINTS_CFG, TableStandSceneCfg
+from .table_stand_vision_env_cfg import TableStandVisionEnvCfg
+
+CAM_PITCH_DEG = 30.0  # downward pitch of the head camera (assumption, not measured on the real G1)
+CAM_W, CAM_H = 64, 40
+DEPTH_RANGE = (0.3, 6.0)
+
+_half = math.radians(CAM_PITCH_DEG) / 2
+DEPTH_CAMERA = MultiMeshRayCasterCameraCfg(
+    prim_path="{ENV_REGEX_NS}/Robot/head_link",
+    mesh_prim_paths=[
+        MultiMeshRayCasterCameraCfg.RaycastTargetCfg(prim_expr="/World/ground", track_mesh_transforms=False),
+        MultiMeshRayCasterCameraCfg.RaycastTargetCfg(prim_expr="{ENV_REGEX_NS}/Table", track_mesh_transforms=False),
+        MultiMeshRayCasterCameraCfg.RaycastTargetCfg(prim_expr="{ENV_REGEX_NS}/Cube", track_mesh_transforms=False),
+    ],
+    # world convention: forward +X, up +Z; rotation about +Y by +pitch tilts the view down. Quaternion is (x, y, z, w).
+    offset=MultiMeshRayCasterCameraCfg.OffsetCfg(
+        pos=(0.05, 0.0, 0.0), rot=(0.0, math.sin(_half), 0.0, math.cos(_half)), convention="world"
+    ),
+    pattern_cfg=patterns.PinholeCameraPatternCfg(
+        focal_length=1.0,
+        horizontal_aperture=2 * math.tan(math.radians(87.0 / 2)),
+        vertical_aperture=2 * math.tan(math.radians(58.0 / 2)),
+        width=CAM_W,
+        height=CAM_H,
+    ),
+    data_types=["distance_to_image_plane"],
+    max_distance=DEPTH_RANGE[1],
+    depth_clipping_behavior="zero",
+    update_period=0.0,  # every policy step (50 Hz); the real D435 runs at 30-90 Hz
+)
+
+
+@configclass
+class TableStandDepthSceneCfg(TableStandSceneCfg):
+    depth_camera = DEPTH_CAMERA
+
+
+@configclass
+class StudentProprioCfg(ObsGroup):
+    """Student 1D inputs: proprioception only (no goal), same noise as the actor groups."""
+
+    base_ang_vel = ObsTerm(func=mdp.base_ang_vel, noise=Unoise(n_min=-0.2, n_max=0.2))
+    projected_gravity = ObsTerm(func=mdp.projected_gravity, noise=Unoise(n_min=-0.05, n_max=0.05))
+    remaining_time = ObsTerm(func=mdp.remaining_time_s, scale=1.0 / EPISODE_S)
+    joint_pos = ObsTerm(
+        func=mdp.joint_pos_rel, params={"asset_cfg": _OBS_JOINTS_CFG}, noise=Unoise(n_min=-0.01, n_max=0.01)
+    )
+    joint_vel = ObsTerm(
+        func=mdp.joint_vel_rel, params={"asset_cfg": _OBS_JOINTS_CFG}, noise=Unoise(n_min=-1.5, n_max=1.5)
+    )
+    actions = ObsTerm(func=mdp.last_action)
+
+    def __post_init__(self):
+        self.enable_corruption = True
+        self.concatenate_terms = True
+
+
+@configclass
+class DepthImageCfg(ObsGroup):
+    """Student 2D input: depth image (N, 1, H, W)."""
+
+    depth = ObsTerm(
+        func=table_mdp.depth_image,
+        params={
+            "sensor_cfg": SceneEntityCfg("depth_camera"),
+            "min_depth": DEPTH_RANGE[0],
+            "max_depth": DEPTH_RANGE[1],
+            "noise_rel": 0.01,
+            "dropout": 0.02,
+        },
+    )
+
+    def __post_init__(self):
+        self.enable_corruption = False
+        self.concatenate_terms = True
+
+
+@configclass
+class TableStandDepthEnvCfg(TableStandVisionEnvCfg):
+    scene: TableStandDepthSceneCfg = TableStandDepthSceneCfg(num_envs=1024, env_spacing=8.0)
+
+    def __post_init__(self):
+        super().__post_init__()
+        self.observations.student = StudentProprioCfg()
+        self.observations.depth = DepthImageCfg()
+        # the teacher is already good at all distances: full start range, no curriculum
+        self.curriculum.start_radius = None
+        self.events.reset_base.params["radius_range"] = (0.5, 4.0)
+
+
+@configclass
+class TableStandDepthEnvCfg_PLAY(TableStandDepthEnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        self.scene.num_envs = 16
+        self.observations.policy.enable_corruption = False
+        self.observations.student.enable_corruption = False
+        self.events.push_robot = None
+        self.events.reset_base.params["radius_range"] = (1.0, 4.0)
