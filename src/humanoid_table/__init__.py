@@ -36,6 +36,12 @@ _TASKS = {
         "table_stand_depth_env_cfg:TableStandDepthWallEnvCfg_PLAY",
         "TableStandDepthPPORunnerCfg",
     ),
+    # no wall, head-height 128x80 camera: front / back must be told apart by the cube
+    "Isaac-G1-TableStand-DepthCube-v0": ("table_stand_depth_env_cfg:TableStandDepthCubeEnvCfg", "TableStandDepthPPORunnerCfg"),
+    "Isaac-G1-TableStand-DepthCube-Play-v0": (
+        "table_stand_depth_env_cfg:TableStandDepthCubeEnvCfg_PLAY",
+        "TableStandDepthPPORunnerCfg",
+    ),
 }
 
 

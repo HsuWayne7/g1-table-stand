@@ -201,3 +201,42 @@ class TableStandDepthWallEnvCfg_PLAY(TableStandDepthWallEnvCfg):
         self.events.push_robot = None
         self.curriculum.start_radius = None
         self.events.reset_base.params["radius_range"] = (1.0, 4.0)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# DepthCube: no wall; the policy must tell the table's front from its back by the cube (near the front edge).
+# Fixes the camera height: in g1_minimal.usd the head_link frame is at the pelvis (0.74 m), so DEPTH_CAMERA above
+# (used by Depth / DepthPPO / DepthWall, kept for reproducibility) actually sat at waist height and could not see
+# the table top. Here the camera is offset to the face (~1.17 m; head mesh spans 1.05-1.25 m, front face x=0.064).
+# Checked (no noise): at 128x80, pitch 30 deg the cube covers 2-8 px at 1-3 m; at 64x40 only within 1 m;
+# at pitch 48 deg the table leaves the view beyond ~2 m.
+# ---------------------------------------------------------------------------------------------------------------
+HEAD_CAM_POS = (0.06, 0.0, 0.43)  # from head_link (= pelvis) frame; z=0.43 is from memory of the G1 URDF, roughly checked
+CUBE_CAM_W, CUBE_CAM_H = 128, 80
+
+DEPTH_CAMERA_HEAD = DEPTH_CAMERA.replace(
+    offset=DEPTH_CAMERA.offset.replace(pos=HEAD_CAM_POS),  # same 30 deg downward pitch
+    pattern_cfg=DEPTH_CAMERA.pattern_cfg.replace(width=CUBE_CAM_W, height=CUBE_CAM_H),
+)
+
+
+@configclass
+class TableStandDepthCubeSceneCfg(TableStandSceneCfg):
+    depth_camera = DEPTH_CAMERA_HEAD
+
+
+@configclass
+class TableStandDepthCubeEnvCfg(TableStandDepthPPOEnvCfg):
+    scene: TableStandDepthCubeSceneCfg = TableStandDepthCubeSceneCfg(num_envs=1024, env_spacing=8.0)
+
+
+@configclass
+class TableStandDepthCubeEnvCfg_PLAY(TableStandDepthCubeEnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        self.scene.num_envs = 16
+        self.observations.policy.enable_corruption = False
+        self.observations.student.enable_corruption = False
+        self.events.push_robot = None
+        self.curriculum.start_radius = None
+        self.events.reset_base.params["radius_range"] = (1.0, 4.0)
