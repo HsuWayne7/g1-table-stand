@@ -145,3 +145,59 @@ class TableStandDepthPPOEnvCfg_PLAY(TableStandDepthPPOEnvCfg):
         self.events.push_robot = None
         self.curriculum.start_radius = None
         self.events.reset_base.params["radius_range"] = (1.0, 4.0)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# DepthWall: same as DepthPPO plus a wall behind the table. Without it the box-shaped table looks identical from
+# the front and the back in a depth image (the 5 cm cube is < 1 pixel), so the policy sometimes went to the far side.
+# ---------------------------------------------------------------------------------------------------------------
+import isaaclab.sim as sim_utils  # noqa: E402
+from isaaclab.assets import AssetBaseCfg  # noqa: E402
+
+from .scene_cfg import TABLE_CENTER_XY, TABLE_SIZE  # noqa: E402
+
+WALL_GAP = 0.1  # distance from the table's far edge to the wall
+WALL_SIZE = (0.1, 3.0, 1.5)  # thickness (x), width (y), height (z)
+WALL_X = TABLE_CENTER_XY[0] + TABLE_SIZE[0] / 2 + WALL_GAP + WALL_SIZE[0] / 2
+SPAWN_MAX_X = WALL_X - WALL_SIZE[0] / 2 - 0.4  # robots never start behind / inside the wall
+
+DEPTH_CAMERA_WALL = DEPTH_CAMERA.replace(
+    mesh_prim_paths=DEPTH_CAMERA.mesh_prim_paths
+    + [MultiMeshRayCasterCameraCfg.RaycastTargetCfg(prim_expr="{ENV_REGEX_NS}/Wall", track_mesh_transforms=False)]
+)
+
+
+@configclass
+class TableStandDepthWallSceneCfg(TableStandSceneCfg):
+    # static collider (no rigid body): never moves
+    wall = AssetBaseCfg(
+        prim_path="{ENV_REGEX_NS}/Wall",
+        spawn=sim_utils.CuboidCfg(
+            size=WALL_SIZE,
+            collision_props=sim_utils.CollisionPropertiesCfg(),
+            visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.7, 0.7, 0.75)),
+        ),
+        init_state=AssetBaseCfg.InitialStateCfg(pos=(WALL_X, TABLE_CENTER_XY[1], WALL_SIZE[2] / 2)),
+    )
+    depth_camera = DEPTH_CAMERA_WALL
+
+
+@configclass
+class TableStandDepthWallEnvCfg(TableStandDepthPPOEnvCfg):
+    scene: TableStandDepthWallSceneCfg = TableStandDepthWallSceneCfg(num_envs=1024, env_spacing=8.0)
+
+    def __post_init__(self):
+        super().__post_init__()
+        self.events.reset_base.params["max_x"] = SPAWN_MAX_X
+
+
+@configclass
+class TableStandDepthWallEnvCfg_PLAY(TableStandDepthWallEnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        self.scene.num_envs = 16
+        self.observations.policy.enable_corruption = False
+        self.observations.student.enable_corruption = False
+        self.events.push_robot = None
+        self.curriculum.start_radius = None
+        self.events.reset_base.params["radius_range"] = (1.0, 4.0)

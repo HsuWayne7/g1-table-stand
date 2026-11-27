@@ -22,10 +22,12 @@ def reset_root_around_goal(
     radius_range: tuple[float, float],
     keep_out_margin: float,
     asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+    max_x: float | None = None,
 ):
     """Place the robot at a random distance/direction from the stand point, with a random heading.
 
     Points inside the table footprint grown by ``keep_out_margin`` are rejected and re-drawn.
+    If ``max_x`` is given, points with x > max_x (env frame, e.g. behind a wall) are rejected too.
     ``radius_range`` is changed during training by the start-radius curriculum.
     """
     robot = env.scene[asset_cfg.name]
@@ -40,6 +42,8 @@ def reset_root_around_goal(
     half_x = TABLE_SIZE[0] / 2 + keep_out_margin
     half_y = TABLE_SIZE[1] / 2 + keep_out_margin
     valid = ((x - TABLE_CENTER_XY[0]).abs() > half_x) | ((y - TABLE_CENTER_XY[1]).abs() > half_y)
+    if max_x is not None:
+        valid &= x < max_x
 
     # first valid candidate; fallback (all invalid, very rare): straight behind the stand point
     first = torch.argmax(valid.int(), dim=1)

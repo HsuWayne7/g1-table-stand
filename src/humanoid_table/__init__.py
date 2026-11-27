@@ -30,6 +30,12 @@ _TASKS = {
         "table_stand_depth_env_cfg:TableStandDepthPPOEnvCfg_PLAY",
         "TableStandDepthPPORunnerCfg",
     ),
+    # depth PPO + a wall behind the table (makes front / back of the table distinguishable)
+    "Isaac-G1-TableStand-DepthWall-v0": ("table_stand_depth_env_cfg:TableStandDepthWallEnvCfg", "TableStandDepthPPORunnerCfg"),
+    "Isaac-G1-TableStand-DepthWall-Play-v0": (
+        "table_stand_depth_env_cfg:TableStandDepthWallEnvCfg_PLAY",
+        "TableStandDepthPPORunnerCfg",
+    ),
 }
 
 
