@@ -64,8 +64,8 @@ class TableStandDepthDistillationRunnerCfg(RslRlDistillationRunnerCfg):
     experiment_name = "g1_table_stand_vision"
     load_run = "2026-11-26_15-05-07_vis1"
     load_checkpoint = "model_2999.pt"
-    empirical_normalization = False
-    policy = None  # deprecated field (rsl-rl < 4); student/teacher below are used
+    # (deprecated fields `policy` / `empirical_normalization` are left MISSING on purpose: rsl-rl >= 4 uses
+    #  the student / teacher model configs below; setting them triggers Isaac Lab's old-format conversion)
     obs_groups = {"teacher": ["policy"], "student": ["student", "depth"]}
     # teacher must match the vis1 actor exactly (it is loaded from vis1's actor_state_dict)
     teacher = RslRlMLPModelCfg(
