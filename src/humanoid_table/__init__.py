@@ -24,6 +24,12 @@ _TASKS = {
         "table_stand_depth_env_cfg:TableStandDepthEnvCfg_PLAY",
         "TableStandDepthDistillationRunnerCfg",
     ),
+    # same depth policy, trained from scratch with PPO (critic keeps privileged obs)
+    "Isaac-G1-TableStand-DepthPPO-v0": ("table_stand_depth_env_cfg:TableStandDepthPPOEnvCfg", "TableStandDepthPPORunnerCfg"),
+    "Isaac-G1-TableStand-DepthPPO-Play-v0": (
+        "table_stand_depth_env_cfg:TableStandDepthPPOEnvCfg_PLAY",
+        "TableStandDepthPPORunnerCfg",
+    ),
 }
 
 

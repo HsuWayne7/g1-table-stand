@@ -93,3 +93,24 @@ class TableStandDepthDistillationRunnerCfg(RslRlDistillationRunnerCfg):
         max_grad_norm=1.0,
         loss_type="mse",
     )
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Depth-image policy trained from scratch with PPO (no teacher); critic keeps privileged obs (asymmetric)
+# ---------------------------------------------------------------------------------------------------------------
+@configclass
+class TableStandDepthPPORunnerCfg(TableStandPPORunnerCfg):
+    experiment_name = "g1_table_stand_depth_ppo"
+    obs_groups = {"actor": ["student", "depth"], "critic": ["critic"]}
+    actor = RslRlCNNModelCfg(
+        hidden_dims=[256, 128, 128],
+        activation="elu",
+        obs_normalization=False,
+        distribution_cfg=RslRlCNNModelCfg.GaussianDistributionCfg(init_std=1.0),
+        cnn_cfg=RslRlCNNModelCfg.CNNCfg(
+            output_channels=[16, 32, 32],
+            kernel_size=[5, 3, 3],
+            stride=[2, 2, 2],
+            activation="elu",
+        ),
+    )

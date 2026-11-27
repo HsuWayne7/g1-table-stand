@@ -121,3 +121,27 @@ class TableStandDepthEnvCfg_PLAY(TableStandDepthEnvCfg):
         self.observations.student.enable_corruption = False
         self.events.push_robot = None
         self.events.reset_base.params["radius_range"] = (1.0, 4.0)
+
+
+@configclass
+class TableStandDepthPPOEnvCfg(TableStandVisionEnvCfg):
+    """Same depth camera + student obs, but for PPO from scratch: keep vis1's start-radius curriculum."""
+
+    scene: TableStandDepthSceneCfg = TableStandDepthSceneCfg(num_envs=1024, env_spacing=8.0)
+
+    def __post_init__(self):
+        super().__post_init__()
+        self.observations.student = StudentProprioCfg()
+        self.observations.depth = DepthImageCfg()
+
+
+@configclass
+class TableStandDepthPPOEnvCfg_PLAY(TableStandDepthPPOEnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        self.scene.num_envs = 16
+        self.observations.policy.enable_corruption = False
+        self.observations.student.enable_corruption = False
+        self.events.push_robot = None
+        self.curriculum.start_radius = None
+        self.events.reset_base.params["radius_range"] = (1.0, 4.0)
