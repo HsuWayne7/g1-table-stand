@@ -42,6 +42,15 @@ _TASKS = {
         "table_stand_depth_env_cfg:TableStandDepthCubeEnvCfg_PLAY",
         "TableStandDepthPPORunnerCfg",
     ),
+    # DepthCube + around-the-table path rewards (approach the table, then move along its edge)
+    "Isaac-G1-TableStand-DepthCubePath-v0": (
+        "table_stand_depth_env_cfg:TableStandDepthCubePathEnvCfg",
+        "TableStandDepthPPORunnerCfg",
+    ),
+    "Isaac-G1-TableStand-DepthCubePath-Play-v0": (
+        "table_stand_depth_env_cfg:TableStandDepthCubePathEnvCfg_PLAY",
+        "TableStandDepthPPORunnerCfg",
+    ),
 }
 
 

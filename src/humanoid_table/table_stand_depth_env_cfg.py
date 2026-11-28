@@ -240,3 +240,30 @@ class TableStandDepthCubeEnvCfg_PLAY(TableStandDepthCubeEnvCfg):
         self.events.push_robot = None
         self.curriculum.start_radius = None
         self.events.reset_base.params["radius_range"] = (1.0, 4.0)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# DepthCubePath: DepthCube + "around-the-table path" rewards (mdp/path.py). Walk up to the table first, then move
+# along its edge (facing the table, so the cube stays in view) to the stand point. Only the four approach rewards
+# change; observations, network and everything else are the same as DepthCube (so cube1 can be resumed).
+# ---------------------------------------------------------------------------------------------------------------
+@configclass
+class TableStandDepthCubePathEnvCfg(TableStandDepthCubeEnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        self.rewards.goal_velocity.func = table_mdp.path_velocity_tracking
+        self.rewards.heading_track.func = table_mdp.path_heading_tracking
+        self.rewards.position_coarse.func = table_mdp.path_position_tanh
+        self.rewards.position_progress.func = table_mdp.path_position_progress
+
+
+@configclass
+class TableStandDepthCubePathEnvCfg_PLAY(TableStandDepthCubePathEnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        self.scene.num_envs = 16
+        self.observations.policy.enable_corruption = False
+        self.observations.student.enable_corruption = False
+        self.events.push_robot = None
+        self.curriculum.start_radius = None
+        self.events.reset_base.params["radius_range"] = (1.0, 4.0)

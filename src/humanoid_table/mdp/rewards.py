@@ -11,6 +11,7 @@ from isaaclab.managers import ManagerTermBase, SceneEntityCfg
 from isaaclab.utils.math import quat_apply, quat_apply_inverse, wrap_to_pi, yaw_quat
 
 from .goal import goal_errors
+from .path import table_path
 
 if TYPE_CHECKING:
     from isaaclab.envs import ManagerBasedRLEnv
@@ -194,3 +195,61 @@ def feet_stance_near(
     dx = p_l[:, 0] - p_r[:, 0]
     width = p_l[:, 1] - p_r[:, 1]
     return (torch.square(dx) + torch.square(width - stance_width)) * (dist < near_dist)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Around-the-table path versions (see path.py): walk up to the table first, then along its edge to the stand point.
+# Same formulas as position_tanh / position_progress / goal_velocity_tracking / heading_tracking, but with the
+# path length / path direction / "face the table" heading instead of the straight line to the stand point.
+# ---------------------------------------------------------------------------------------------------------------
+
+
+def path_position_tanh(env: ManagerBasedRLEnv, std: float, command_name: str) -> torch.Tensor:
+    """1 - tanh(path_dist / std)."""
+    path_dist, _, _, _ = table_path(env, command_name)
+    return 1.0 - torch.tanh(path_dist / std)
+
+
+class path_position_progress(ManagerTermBase):
+    """(path_prev - path) / dt, clipped to [-max_speed, max_speed]. 0 on the first step after a reset."""
+
+    def __init__(self, cfg: RewardTermCfg, env: ManagerBasedRLEnv):
+        super().__init__(cfg, env)
+        self._prev = torch.zeros(env.num_envs, device=env.device)
+        self._valid = torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
+
+    def reset(self, env_ids=None):
+        if env_ids is None:
+            env_ids = slice(None)
+        self._valid[env_ids] = False
+
+    def __call__(self, env: ManagerBasedRLEnv, max_speed: float, command_name: str) -> torch.Tensor:
+        path_dist, _, _, _ = table_path(env, command_name)
+        speed = ((self._prev - path_dist) / env.step_dt).clamp(-max_speed, max_speed)
+        reward = torch.where(self._valid, speed, torch.zeros_like(speed))
+        self._prev = path_dist.clone()
+        self._valid[:] = True
+        return reward
+
+
+def path_velocity_tracking(env: ManagerBasedRLEnv, max_speed: float, std: float, command_name: str) -> torch.Tensor:
+    """exp(-|v_xy - v_des|^2 / std^2), v_des = path direction * min(max_speed, path_dist)."""
+    path_dist, move_dir, _, _ = table_path(env, command_name)
+    robot = env.command_manager.get_term(command_name).robot
+    v_des = move_dir * path_dist.clamp(max=max_speed).unsqueeze(1)
+    v = robot.data.root_lin_vel_w.torch[:, :2]
+    return torch.exp(-torch.sum(torch.square(v - v_des), dim=1) / std**2)
+
+
+def path_heading_tracking(env: ManagerBasedRLEnv, near_dist: float, std: float, command_name: str) -> torch.Tensor:
+    """exp(-yaw_err^2 / std^2).
+
+    Front region: like heading_tracking (face the stand point when far, the goal heading when near).
+    Elsewhere: face the table (so the cube stays in view while side-stepping along the edge).
+    """
+    _, _, face_yaw, front = table_path(env, command_name)
+    term = env.command_manager.get_term(command_name)
+    _, dist, _ = goal_errors(env, command_name)
+    yaw_des = torch.where(front & (dist <= near_dist), term.heading_command_w, face_yaw)
+    err = wrap_to_pi(yaw_des - term.robot.data.heading_w.torch)
+    return torch.exp(-torch.square(err) / std**2)
