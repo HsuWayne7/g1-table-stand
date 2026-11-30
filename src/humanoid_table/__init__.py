@@ -51,6 +51,31 @@ _TASKS = {
         "table_stand_depth_env_cfg:TableStandDepthCubePathEnvCfg_PLAY",
         "TableStandDepthPPORunnerCfg",
     ),
+    # DepthCubePath + 50% side/back starts, cube 20 / 10 / 5 cm (three training stages)
+    "Isaac-G1-TableStand-DepthCubeBack20-v0": (
+        "table_stand_depth_env_cfg:TableStandDepthCubeBack20EnvCfg",
+        "TableStandDepthPPORunnerCfg",
+    ),
+    "Isaac-G1-TableStand-DepthCubeBack20-Play-v0": (
+        "table_stand_depth_env_cfg:TableStandDepthCubeBack20EnvCfg_PLAY",
+        "TableStandDepthPPORunnerCfg",
+    ),
+    "Isaac-G1-TableStand-DepthCubeBack10-v0": (
+        "table_stand_depth_env_cfg:TableStandDepthCubeBack10EnvCfg",
+        "TableStandDepthPPORunnerCfg",
+    ),
+    "Isaac-G1-TableStand-DepthCubeBack10-Play-v0": (
+        "table_stand_depth_env_cfg:TableStandDepthCubeBack10EnvCfg_PLAY",
+        "TableStandDepthPPORunnerCfg",
+    ),
+    "Isaac-G1-TableStand-DepthCubeBack05-v0": (
+        "table_stand_depth_env_cfg:TableStandDepthCubeBack05EnvCfg",
+        "TableStandDepthPPORunnerCfg",
+    ),
+    "Isaac-G1-TableStand-DepthCubeBack05-Play-v0": (
+        "table_stand_depth_env_cfg:TableStandDepthCubeBack05EnvCfg_PLAY",
+        "TableStandDepthPPORunnerCfg",
+    ),
 }
 
 

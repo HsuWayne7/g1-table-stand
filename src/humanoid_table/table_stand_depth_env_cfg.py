@@ -267,3 +267,80 @@ class TableStandDepthCubePathEnvCfg_PLAY(TableStandDepthCubePathEnvCfg):
         self.events.push_robot = None
         self.curriculum.start_radius = None
         self.events.reset_base.params["radius_range"] = (1.0, 4.0)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# DepthCubeBack{20,10,05}: DepthCubePath + bigger cube + more side/back starts, trained in three stages
+# (20 cm -> 10 cm -> 5 cm, each resumed from the previous one).
+# Why: path1 could not tell front from back (eval: 0% success from behind). In the policy input a 5 cm cube
+# changes the normalized depth by only ~0.01, smaller than the noise / dropout, so the CNN ignores it.
+# A big cube first teaches the CNN to look at the cube; then it is shrunk back to the real 5 cm.
+# ---------------------------------------------------------------------------------------------------------------
+from .scene_cfg import CUBE_CFG, CUBE_POS  # noqa: E402
+
+BEHIND_PROB = 0.5  # fraction of episodes forced to start beside / behind the table
+
+
+def _cube_of_size(size: float):
+    """CUBE_CFG with edge length ``size``, same center xy, resting on the table top."""
+    return CUBE_CFG.replace(
+        spawn=CUBE_CFG.spawn.replace(size=(size, size, size)),
+        init_state=CUBE_CFG.init_state.replace(pos=(CUBE_POS[0], CUBE_POS[1], TABLE_SIZE[2] + size / 2)),
+    )
+
+
+@configclass
+class TableStandDepthCube20SceneCfg(TableStandDepthCubeSceneCfg):
+    cube = _cube_of_size(0.20)
+
+
+@configclass
+class TableStandDepthCube10SceneCfg(TableStandDepthCubeSceneCfg):
+    cube = _cube_of_size(0.10)
+
+
+def _play(cfg):
+    cfg.scene.num_envs = 16
+    cfg.observations.policy.enable_corruption = False
+    cfg.observations.student.enable_corruption = False
+    cfg.events.push_robot = None
+    cfg.curriculum.start_radius = None
+    cfg.events.reset_base.params["radius_range"] = (1.0, 4.0)
+
+
+@configclass
+class TableStandDepthCubeBack05EnvCfg(TableStandDepthCubePathEnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        self.events.reset_base.params["behind_prob"] = BEHIND_PROB
+
+
+@configclass
+class TableStandDepthCubeBack10EnvCfg(TableStandDepthCubeBack05EnvCfg):
+    scene: TableStandDepthCube10SceneCfg = TableStandDepthCube10SceneCfg(num_envs=1024, env_spacing=8.0)
+
+
+@configclass
+class TableStandDepthCubeBack20EnvCfg(TableStandDepthCubeBack05EnvCfg):
+    scene: TableStandDepthCube20SceneCfg = TableStandDepthCube20SceneCfg(num_envs=1024, env_spacing=8.0)
+
+
+@configclass
+class TableStandDepthCubeBack05EnvCfg_PLAY(TableStandDepthCubeBack05EnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        _play(self)
+
+
+@configclass
+class TableStandDepthCubeBack10EnvCfg_PLAY(TableStandDepthCubeBack10EnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        _play(self)
+
+
+@configclass
+class TableStandDepthCubeBack20EnvCfg_PLAY(TableStandDepthCubeBack20EnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        _play(self)

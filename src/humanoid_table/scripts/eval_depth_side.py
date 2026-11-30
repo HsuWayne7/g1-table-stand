@@ -24,6 +24,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--policy", required=True, help="Exported JIT policy.pt of a CNN (depth) policy")
 parser.add_argument("--reps", type=int, default=10, help="Episodes per (direction, distance, heading)")
 parser.add_argument("--seed", type=int, default=0)
+parser.add_argument("--cube_cm", type=int, default=5, choices=[5, 10, 20], help="Cube size of the eval scene")
 AppLauncher.add_app_launcher_args(parser)
 args_cli = parser.parse_args()
 simulation_app = AppLauncher(args_cli).app
@@ -37,7 +38,7 @@ from isaaclab.envs import ManagerBasedRLEnv
 
 from humanoid_table.mdp.goal import goal_errors
 from humanoid_table.mdp.path import table_path
-from humanoid_table.table_stand_depth_env_cfg import TableStandDepthCubePathEnvCfg_PLAY
+from humanoid_table import table_stand_depth_env_cfg as depth_cfgs
 
 DIRS = ["front", "side", "back"]
 DISTS = [1.5, 2.5, 3.5]
@@ -47,7 +48,7 @@ OUTCOMES = ["ok", "back", "side", "front", "table", "fell"]
 configs = [(di, d, h) for di in DIRS for d in DISTS for h in HEADINGS]
 N = len(configs) * args_cli.reps
 
-cfg = TableStandDepthCubePathEnvCfg_PLAY()
+cfg = getattr(depth_cfgs, f"TableStandDepthCubeBack{args_cli.cube_cm:02d}EnvCfg_PLAY")()  # same as DepthCubePath
 cfg.scene.num_envs = N
 cfg.seed = args_cli.seed
 cfg.commands.pose_command.debug_vis = False
@@ -135,7 +136,7 @@ for i in range(N):
         outcome.append("front")
 
 print("\n================ EVAL DEPTH SIDE ================")
-print(f"policy: {args_cli.policy}\nenvs: {N} ({args_cli.reps} per start config), episode {cfg.episode_length_s:.0f} s")
+print(f"policy: {args_cli.policy}\ncube: {args_cli.cube_cm} cm\nenvs: {N} ({args_cli.reps} per start config), episode {cfg.episode_length_s:.0f} s")
 hdr = "start            n   " + "  ".join(f"{o:>5s}" for o in OUTCOMES) + "   | timed-out & not ok: walking / standing, mean path left"
 print(hdr)
 for di in DIRS:
