@@ -378,3 +378,20 @@ class TableStandDepthCubeBack10StanceEnvCfg_PLAY(TableStandDepthCubeBack10Stance
     def __post_init__(self):
         super().__post_init__()
         _play(self)
+
+
+# DepthCubeBack10Stance2: stance1 still stops with the right foot 3.4 cm ahead (weight -2 too small to be worth an
+# extra half step). Stronger (-10) and longer window (last 5 s) so it has time to stop and then bring the foot up.
+@configclass
+class TableStandDepthCubeBack10Stance2EnvCfg(TableStandDepthCubeBack10StanceEnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        self.rewards.feet_stance_final.weight = -10.0
+        self.rewards.feet_stance_final.params["window_s"] = 5.0
+
+
+@configclass
+class TableStandDepthCubeBack10Stance2EnvCfg_PLAY(TableStandDepthCubeBack10Stance2EnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        _play(self)

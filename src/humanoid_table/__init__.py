@@ -85,6 +85,15 @@ _TASKS = {
         "table_stand_depth_env_cfg:TableStandDepthCubeBack10StanceEnvCfg_PLAY",
         "TableStandDepthPPORunnerCfg",
     ),
+    # Back10Stance with weight -10, last 5 s
+    "Isaac-G1-TableStand-DepthCubeBack10Stance2-v0": (
+        "table_stand_depth_env_cfg:TableStandDepthCubeBack10Stance2EnvCfg",
+        "TableStandDepthPPORunnerCfg",
+    ),
+    "Isaac-G1-TableStand-DepthCubeBack10Stance2-Play-v0": (
+        "table_stand_depth_env_cfg:TableStandDepthCubeBack10Stance2EnvCfg_PLAY",
+        "TableStandDepthPPORunnerCfg",
+    ),
 }
 
 
