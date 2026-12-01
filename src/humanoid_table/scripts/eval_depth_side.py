@@ -58,6 +58,13 @@ env = ManagerBasedRLEnv(cfg)
 dev = env.device
 robot = env.scene["robot"]
 feet_ids, _ = robot.find_bodies(["left_ankle_roll_link", "right_ankle_roll_link"], preserve_order=True)
+hip_yaw_ids, _ = robot.find_joints(["left_hip_yaw_joint", "right_hip_yaw_joint"], preserve_order=True)
+
+
+def hip_yaw_dev():
+    """(N, 2) left / right hip yaw minus default (rad)."""
+    q = robot.data.joint_pos.torch[:, hip_yaw_ids] - robot.data.default_joint_pos.torch[:, hip_yaw_ids]
+    return q
 
 
 def feet_dx_width():
@@ -110,6 +117,9 @@ final_path = torch.zeros(N, device=dev)
 final_speed = torch.zeros(N, device=dev)
 final_dx = torch.zeros(N, device=dev)
 final_w = torch.zeros(N, device=dev)
+final_hip = torch.zeros(N, 2, device=dev)
+walk_hip_abs = torch.zeros(N, 2, device=dev)  # sum of |hip yaw| while walking (> 0.2 m/s)
+walk_steps = torch.zeros(N, device=dev)
 reason = ["running"] * N
 
 with torch.inference_mode():
@@ -124,6 +134,11 @@ with torch.inference_mode():
         fdx, fw = feet_dx_width()
         final_dx[live] = fdx[live]
         final_w[live] = fw[live]
+        hy = hip_yaw_dev()
+        final_hip[live] = hy[live]
+        walking_now = live & (robot.data.root_lin_vel_w.torch[:, :2].norm(dim=1) > 0.2)
+        walk_hip_abs[walking_now] += hy[walking_now].abs()
+        walk_steps[walking_now] += 1
         act = policy(obs["student"], [obs["depth"]])
         obs, _, term, trunc, _ = env.step(act)
         new = (term | trunc) & ~done
@@ -181,6 +196,14 @@ if ok_idx:
     print(f"  dx mean {dx_ok.mean():+.1f} cm (mean |dx| {dx_ok.abs().mean():.1f} cm; right foot ahead >3 cm: "
           f"{(dx_ok < -3).float().mean()*100:.0f}%, left ahead >3 cm: {(dx_ok > 3).float().mean()*100:.0f}%)")
     print(f"  width mean {w_ok.mean():.1f} cm (mean |width - 23.6| {(w_ok - 23.6).abs().mean():.1f} cm)")
+    hip_end = final_hip.cpu()[ok_idx] * 180 / math.pi
+    print(f"  hip yaw at the end (deg, minus default): left mean {hip_end[:, 0].mean():+.1f} (|.| {hip_end[:, 0].abs().mean():.1f}), "
+          f"right mean {hip_end[:, 1].mean():+.1f} (|.| {hip_end[:, 1].abs().mean():.1f})")
+ws = walk_steps.cpu()
+has = ws > 0
+if has.any():
+    hip_walk = (walk_hip_abs.cpu()[has] / ws[has].unsqueeze(1)).mean(0) * 180 / math.pi
+    print(f"  hip yaw while walking (mean |.|, deg): left {hip_walk[0]:.1f}, right {hip_walk[1]:.1f}")
 print("\noverall: " + "  ".join(f"{o} {outcome.count(o)/N*100:.0f}%" for o in OUTCOMES))
 print("=================================================")
 

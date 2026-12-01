@@ -94,6 +94,15 @@ _TASKS = {
         "table_stand_depth_env_cfg:TableStandDepthCubeBack10Stance2EnvCfg_PLAY",
         "TableStandDepthPPORunnerCfg",
     ),
+    # Stance2 + separate |dx| term, 7 s window, left hip yaw penalty
+    "Isaac-G1-TableStand-DepthCubeBack10Stance3-v0": (
+        "table_stand_depth_env_cfg:TableStandDepthCubeBack10Stance3EnvCfg",
+        "TableStandDepthPPORunnerCfg",
+    ),
+    "Isaac-G1-TableStand-DepthCubeBack10Stance3-Play-v0": (
+        "table_stand_depth_env_cfg:TableStandDepthCubeBack10Stance3EnvCfg_PLAY",
+        "TableStandDepthPPORunnerCfg",
+    ),
 }
 
 

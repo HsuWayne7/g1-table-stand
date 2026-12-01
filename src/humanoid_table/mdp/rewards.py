@@ -280,3 +280,25 @@ def feet_stance_final(
     width = p_l[:, 1] - p_r[:, 1]
     remaining = env.max_episode_length_s - env.episode_length_buf * env.step_dt
     return (dx.abs() + (width - stance_width).abs()) * ((remaining <= window_s) & (dist < near_dist))
+
+
+def feet_dx_final(
+    env: ManagerBasedRLEnv,
+    window_s: float,
+    near_dist: float,
+    command_name: str,
+    asset_cfg: SceneEntityCfg,
+) -> torch.Tensor:
+    """|dx_LR| (front/back offset of the feet, pelvis yaw frame) only, same gating as ``feet_stance_final``.
+
+    Separate from the width term so the policy cannot trade a narrower stance for a smaller front/back offset.
+    ``asset_cfg.body_names`` must list the left foot first, then the right foot.
+    """
+    _, dist, _ = goal_errors(env, command_name)
+    robot = env.scene[asset_cfg.name]
+    ids = asset_cfg.body_ids
+    p = robot.data.body_link_pos_w.torch[:, ids] - robot.data.root_pos_w.torch[:, None, :]
+    q = yaw_quat(robot.data.root_link_quat_w.torch)
+    dx = quat_apply_inverse(q, p[:, 0])[:, 0] - quat_apply_inverse(q, p[:, 1])[:, 0]
+    remaining = env.max_episode_length_s - env.episode_length_buf * env.step_dt
+    return dx.abs() * ((remaining <= window_s) & (dist < near_dist))

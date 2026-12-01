@@ -5,6 +5,7 @@ from .events import hold_default_joint_targets, reset_root_around_goal  # noqa: 
 from .observations import depth_image, feet_contact_forces, goal_pose_rel  # noqa: F401
 from .rewards import (  # noqa: F401
     body_upright_l2,
+    feet_dx_final,
     feet_stance_final,
     feet_stance_near,
     feet_yaw_align_l2,

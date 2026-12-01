@@ -395,3 +395,37 @@ class TableStandDepthCubeBack10Stance2EnvCfg_PLAY(TableStandDepthCubeBack10Stanc
     def __post_init__(self):
         super().__post_init__()
         _play(self)
+
+
+# DepthCubeBack10Stance3: stance2 still has the right foot ahead (31% > 3 cm) and a narrower stance (19.8 cm), and the
+# left hip yaw looks rotated. Separate |dx| term (-10, so dx is weighted -20 in total), windows 5 -> 7 s,
+# and an L1 penalty on the left hip yaw for the whole episode (-1.0; turning needs some hip yaw, so not too strong).
+@configclass
+class TableStandDepthCubeBack10Stance3EnvCfg(TableStandDepthCubeBack10Stance2EnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        self.rewards.feet_stance_final.params["window_s"] = 7.0
+        self.rewards.feet_dx_final = RewTerm(
+            func=table_mdp.feet_dx_final,
+            weight=-10.0,
+            params={
+                "window_s": 7.0,
+                "near_dist": 0.5,
+                "command_name": "pose_command",
+                "asset_cfg": SceneEntityCfg(
+                    "robot", body_names=["left_ankle_roll_link", "right_ankle_roll_link"], preserve_order=True
+                ),
+            },
+        )
+        self.rewards.left_hip_yaw = RewTerm(
+            func=mdp.joint_deviation_l1,
+            weight=-1.0,
+            params={"asset_cfg": SceneEntityCfg("robot", joint_names=["left_hip_yaw_joint"])},
+        )
+
+
+@configclass
+class TableStandDepthCubeBack10Stance3EnvCfg_PLAY(TableStandDepthCubeBack10Stance3EnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        _play(self)
