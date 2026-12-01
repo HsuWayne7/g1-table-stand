@@ -120,6 +120,17 @@ final_w = torch.zeros(N, device=dev)
 final_hip = torch.zeros(N, 2, device=dev)
 walk_hip_abs = torch.zeros(N, 2, device=dev)  # sum of |hip yaw| while walking (> 0.2 m/s)
 walk_steps = torch.zeros(N, device=dev)
+# standing near the stand point (d < 0.3 m, speed < 0.1 m/s): feet offset over the whole standing time
+stand_steps = torch.zeros(N, device=dev)
+stand_right_ahead = torch.zeros(N, device=dev)  # steps with right foot > 3 cm ahead
+stand_dx_sum = torch.zeros(N, device=dev)
+arrive_step = torch.full((N,), -1.0, device=dev)
+# route around the table: unwrapped angle swept around the table center (+ = counter-clockwise seen from above)
+TC = torch.tensor([1.5, 0.0], device=dev)
+start_xy = torch.stack([torch.tensor(xs, device=dev), torch.tensor(ys, device=dev)], 1)
+prev_ang = torch.atan2(start_xy[:, 1] - TC[1], start_xy[:, 0] - TC[0])
+start_ang = prev_ang.clone()
+swept = torch.zeros(N, device=dev)
 reason = ["running"] * N
 
 with torch.inference_mode():
@@ -139,6 +150,18 @@ with torch.inference_mode():
         walking_now = live & (robot.data.root_lin_vel_w.torch[:, :2].norm(dim=1) > 0.2)
         walk_hip_abs[walking_now] += hy[walking_now].abs()
         walk_steps[walking_now] += 1
+        rel = robot.data.root_pos_w.torch[:, :2] - env.scene.env_origins[:, :2] - TC
+        ang = torch.atan2(rel[:, 1], rel[:, 0])
+        dang = torch.atan2(torch.sin(ang - prev_ang), torch.cos(ang - prev_ang))
+        swept[live] += dang[live]
+        prev_ang = ang
+        spd = robot.data.root_lin_vel_w.torch[:, :2].norm(dim=1)
+        standing_now = live & (d < 0.3) & (spd < 0.1)
+        stand_steps[standing_now] += 1
+        stand_right_ahead[standing_now & (fdx < -0.03)] += 1
+        stand_dx_sum[standing_now] += fdx[standing_now]
+        first = standing_now & (arrive_step < 0)
+        arrive_step[first] = step
         act = policy(obs["student"], [obs["depth"]])
         obs, _, term, trunc, _ = env.step(act)
         new = (term | trunc) & ~done
@@ -199,6 +222,30 @@ if ok_idx:
     hip_end = final_hip.cpu()[ok_idx] * 180 / math.pi
     print(f"  hip yaw at the end (deg, minus default): left mean {hip_end[:, 0].mean():+.1f} (|.| {hip_end[:, 0].abs().mean():.1f}), "
           f"right mean {hip_end[:, 1].mean():+.1f} (|.| {hip_end[:, 1].abs().mean():.1f})")
+sst = stand_steps.cpu()
+hs = sst > 0
+if hs.any():
+    tot = sst[hs].sum()
+    print(f"\nwhile standing at the stand point (d < 0.3 m, speed < 0.1 m/s, all steps; {int(hs.sum())} envs):")
+    print(f"  dx mean {stand_dx_sum.cpu()[hs].sum() / tot * 100:+.1f} cm; right foot > 3 cm ahead "
+          f"{stand_right_ahead.cpu()[hs].sum() / tot * 100:.0f}% of the standing time")
+    arr = arrive_step.cpu()[hs] * env.step_dt
+    print(f"  first standing at t = {arr.mean():.1f} s on average (episode {cfg.episode_length_s:.0f} s)")
+sw = swept.cpu()
+sa = start_ang.cpu()
+print("\nroute around the table (side / back starts; + = counter-clockwise seen from above, y to the left):")
+for di in ["side", "back"]:
+    idx = [i for i in range(N) if configs[cfg_idx[i]][0] == di and outcome[i] == "ok"]
+    if not idx:
+        continue
+    ccw = sum(sw[i] > 0 for i in idx)
+    # shorter way: start on the +y side -> counter-clockwise, -y side -> clockwise (back: by the sign of y)
+    wrong = sum((sw[i] > 0) != (sa[i] > 0) for i in idx)
+    clear = [i for i in idx if abs(ys[i]) > 0.1]
+    wrong_clear = sum((sw[i] > 0) != (sa[i] > 0) for i in clear)
+    print(f"  {di:5s}: {len(idx)} ok episodes, counter-clockwise {ccw/len(idx)*100:.0f}% / clockwise "
+          f"{(len(idx)-ccw)/len(idx)*100:.0f}%; went the longer way {wrong/len(idx)*100:.0f}%"
+          + (f" (|start y| > 0.1 m: {wrong_clear}/{len(clear)})" if di == "back" else ""))
 ws = walk_steps.cpu()
 has = ws > 0
 if has.any():
