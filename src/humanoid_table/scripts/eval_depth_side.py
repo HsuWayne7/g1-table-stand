@@ -131,6 +131,15 @@ start_xy = torch.stack([torch.tensor(xs, device=dev), torch.tensor(ys, device=de
 prev_ang = torch.atan2(start_xy[:, 1] - TC[1], start_xy[:, 0] - TC[0])
 start_ang = prev_ang.clone()
 swept = torch.zeros(N, device=dev)
+# foot landing: lead of the landing foot over the other foot (pelvis yaw frame), while walking forward
+csens = env.scene.sensors["contact_forces"]
+c_feet, _ = csens.find_bodies(["left_ankle_roll_link", "right_ankle_roll_link"], preserve_order=True)
+land_lead = {0: [], 1: []}  # 0 = left foot landed, 1 = right foot landed
+# table zone (within 0.55 m of the table edge): time / distance from first entering it to the stand point
+ring_step = torch.full((N,), -1.0, device=dev)
+reach_step = torch.full((N,), -1.0, device=dev)
+ring_travel = torch.zeros(N, device=dev)
+prev_xy = start_xy.clone()
 reason = ["running"] * N
 
 with torch.inference_mode():
@@ -162,6 +171,24 @@ with torch.inference_mode():
         stand_dx_sum[standing_now] += fdx[standing_now]
         first = standing_now & (arrive_step < 0)
         arrive_step[first] = step
+        # foot landing
+        fc = csens.compute_first_contact(env.step_dt).torch[:, c_feet].bool()
+        vb = math_utils.quat_apply_inverse(math_utils.yaw_quat(robot.data.root_link_quat_w.torch), robot.data.root_lin_vel_w.torch)
+        fwd = live & (vb[:, 0] > 0.3) & (vb[:, 1].abs() < vb[:, 0])
+        for k, sign in ((0, 1.0), (1, -1.0)):
+            m = fc[:, k] & fwd
+            if m.any():
+                land_lead[k] += (sign * fdx[m]).tolist()
+        # table zone timing
+        u = (rel[:, 0].abs() - 0.4).clamp(min=0.0)
+        v = (rel[:, 1].abs() - 0.6).clamp(min=0.0)
+        in_zone = live & (torch.sqrt(u * u + v * v) < 0.55)
+        ring_step[in_zone & (ring_step < 0)] = step
+        xy_now = robot.data.root_pos_w.torch[:, :2] - env.scene.env_origins[:, :2]
+        moving_in = live & (ring_step >= 0) & (reach_step < 0)
+        ring_travel[moving_in] += (xy_now - prev_xy).norm(dim=1)[moving_in]
+        prev_xy = xy_now
+        reach_step[live & (d < 0.3) & (reach_step < 0)] = step
         act = policy(obs["student"], [obs["depth"]])
         obs, _, term, trunc, _ = env.step(act)
         new = (term | trunc) & ~done
@@ -246,6 +273,26 @@ for di in ["side", "back"]:
     print(f"  {di:5s}: {len(idx)} ok episodes, counter-clockwise {ccw/len(idx)*100:.0f}% / clockwise "
           f"{(len(idx)-ccw)/len(idx)*100:.0f}%; went the longer way {wrong/len(idx)*100:.0f}%"
           + (f" (|start y| > 0.1 m: {wrong_clear}/{len(clear)})" if di == "back" else ""))
+print("\nfoot landing while walking forward (lead = landing foot ahead of the other foot, pelvis yaw frame):")
+for k, name in ((0, "left "), (1, "right")):
+    L = torch.tensor(land_lead[k])
+    if len(L):
+        print(f"  {name} lands: n {len(L)}, lead mean {L.mean()*100:+.1f} cm, median {L.median()*100:+.1f} cm, "
+              f"not ahead of the other foot (< 0 cm) {(L < 0).float().mean()*100:.0f}%, < 5 cm {(L < 0.05).float().mean()*100:.0f}%")
+print("\ntable zone (< 0.55 m from the table edge) -> stand point (< 0.3 m), ok side/back starts:")
+rs, hs2, rt = ring_step.cpu(), reach_step.cpu(), ring_travel.cpu()
+for di in ["side", "back"]:
+    for way, lab in ((False, "short way"), (True, "long way ")):
+        idx = [i for i in range(N) if configs[cfg_idx[i]][0] == di and outcome[i] == "ok" and rs[i] >= 0
+               and hs2[i] > rs[i] and ((sw[i] > 0) != (sa[i] > 0)) == way]
+        if di == "back":
+            idx = [i for i in idx if abs(ys[i]) > 0.1]
+        if not idx:
+            continue
+        t = torch.tensor([(hs2[i] - rs[i]) * env.step_dt for i in idx])
+        dist = torch.tensor([rt[i] for i in idx])
+        print(f"  {di:5s} {lab}: n {len(idx)}, time {t.mean():.1f} s (max {t.max():.1f}), distance {dist.mean():.2f} m, "
+              f"speed {(dist.sum() / t.sum()):.2f} m/s")
 ws = walk_steps.cpu()
 has = ws > 0
 if has.any():
