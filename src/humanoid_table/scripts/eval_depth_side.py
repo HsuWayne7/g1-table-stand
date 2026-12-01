@@ -25,6 +25,7 @@ parser.add_argument("--policy", required=True, help="Exported JIT policy.pt of a
 parser.add_argument("--reps", type=int, default=10, help="Episodes per (direction, distance, heading)")
 parser.add_argument("--seed", type=int, default=0)
 parser.add_argument("--cube_cm", type=int, default=5, choices=[5, 10, 20], help="Cube size of the eval scene")
+parser.add_argument("--cfg", default=None, help="Env cfg class name in table_stand_depth_env_cfg (overrides --cube_cm)")
 AppLauncher.add_app_launcher_args(parser)
 args_cli = parser.parse_args()
 simulation_app = AppLauncher(args_cli).app
@@ -48,13 +49,25 @@ OUTCOMES = ["ok", "back", "side", "front", "table", "fell"]
 configs = [(di, d, h) for di in DIRS for d in DISTS for h in HEADINGS]
 N = len(configs) * args_cli.reps
 
-cfg = getattr(depth_cfgs, f"TableStandDepthCubeBack{args_cli.cube_cm:02d}EnvCfg_PLAY")()  # same as DepthCubePath
+cfg_name = args_cli.cfg or f"TableStandDepthCubeBack{args_cli.cube_cm:02d}EnvCfg_PLAY"
+cfg = getattr(depth_cfgs, cfg_name)()  # observations / scene used by the policy
 cfg.scene.num_envs = N
 cfg.seed = args_cli.seed
 cfg.commands.pose_command.debug_vis = False
 env = ManagerBasedRLEnv(cfg)
 dev = env.device
 robot = env.scene["robot"]
+feet_ids, _ = robot.find_bodies(["left_ankle_roll_link", "right_ankle_roll_link"], preserve_order=True)
+
+
+def feet_dx_width():
+    """Left-minus-right foot offset in the pelvis yaw frame: (dx forward, width sideways). Default pose: 0, 0.236."""
+    p = robot.data.body_link_pos_w.torch[:, feet_ids] - robot.data.root_pos_w.torch[:, None, :]
+    q = math_utils.yaw_quat(robot.data.root_link_quat_w.torch)
+    p_l = math_utils.quat_apply_inverse(q, p[:, 0])
+    p_r = math_utils.quat_apply_inverse(q, p[:, 1])
+    return p_l[:, 0] - p_r[:, 0], p_l[:, 1] - p_r[:, 1]
+
 
 # ---- fixed start poses
 g = torch.Generator().manual_seed(args_cli.seed)
@@ -95,6 +108,8 @@ final_xy = torch.zeros(N, 2, device=dev)
 final_d = torch.zeros(N, device=dev)
 final_path = torch.zeros(N, device=dev)
 final_speed = torch.zeros(N, device=dev)
+final_dx = torch.zeros(N, device=dev)
+final_w = torch.zeros(N, device=dev)
 reason = ["running"] * N
 
 with torch.inference_mode():
@@ -106,6 +121,9 @@ with torch.inference_mode():
         final_d[live] = d[live]
         final_path[live] = path_d[live]
         final_speed[live] = robot.data.root_lin_vel_w.torch[:, :2].norm(dim=1)[live]
+        fdx, fw = feet_dx_width()
+        final_dx[live] = fdx[live]
+        final_w[live] = fw[live]
         act = policy(obs["student"], [obs["depth"]])
         obs, _, term, trunc, _ = env.step(act)
         new = (term | trunc) & ~done
@@ -136,7 +154,7 @@ for i in range(N):
         outcome.append("front")
 
 print("\n================ EVAL DEPTH SIDE ================")
-print(f"policy: {args_cli.policy}\ncube: {args_cli.cube_cm} cm\nenvs: {N} ({args_cli.reps} per start config), episode {cfg.episode_length_s:.0f} s")
+print(f"policy: {args_cli.policy}\ncfg: {cfg_name}\ncube: {args_cli.cube_cm} cm\nenvs: {N} ({args_cli.reps} per start config), episode {cfg.episode_length_s:.0f} s")
 hdr = "start            n   " + "  ".join(f"{o:>5s}" for o in OUTCOMES) + "   | timed-out & not ok: walking / standing, mean path left"
 print(hdr)
 for di in DIRS:
@@ -155,6 +173,14 @@ print("\nby start heading (all directions/distances):")
 for k, h in enumerate(HEADINGS):
     idx = [i for i in range(N) if configs[cfg_idx[i]][2] == h]
     print(f"  {h:5.0f} deg: " + "  ".join(f"{o} {sum(outcome[i] == o for i in idx)/len(idx)*100:.0f}%" for o in OUTCOMES))
+ok_idx = [i for i in range(N) if outcome[i] == "ok"]
+if ok_idx:
+    dx_ok = final_dx.cpu()[ok_idx] * 100
+    w_ok = final_w.cpu()[ok_idx] * 100
+    print(f"\nfeet at the end (ok episodes, left minus right, pelvis yaw frame; default dx 0 cm, width 23.6 cm):")
+    print(f"  dx mean {dx_ok.mean():+.1f} cm (mean |dx| {dx_ok.abs().mean():.1f} cm; right foot ahead >3 cm: "
+          f"{(dx_ok < -3).float().mean()*100:.0f}%, left ahead >3 cm: {(dx_ok > 3).float().mean()*100:.0f}%)")
+    print(f"  width mean {w_ok.mean():.1f} cm (mean |width - 23.6| {(w_ok - 23.6).abs().mean():.1f} cm)")
 print("\noverall: " + "  ".join(f"{o} {outcome.count(o)/N*100:.0f}%" for o in OUTCOMES))
 print("=================================================")
 

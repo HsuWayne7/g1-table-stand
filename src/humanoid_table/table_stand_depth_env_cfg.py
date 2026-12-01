@@ -344,3 +344,37 @@ class TableStandDepthCubeBack20EnvCfg_PLAY(TableStandDepthCubeBack20EnvCfg):
     def __post_init__(self):
         super().__post_init__()
         _play(self)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# DepthCubeBack10Stance: Back10 (10 cm cube, final choice) + feet side by side at the end.
+# Why: the depth policies stop with the right foot ahead of the left; feet_stance_near is squared, so a
+# 5-10 cm offset costs almost nothing. feet_stance_final is L1, last 3 s, < 0.5 m. Weight -2 is a first guess.
+# ---------------------------------------------------------------------------------------------------------------
+from isaaclab.managers import RewardTermCfg as RewTerm  # noqa: E402
+
+
+@configclass
+class TableStandDepthCubeBack10StanceEnvCfg(TableStandDepthCubeBack10EnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        self.rewards.feet_stance_final = RewTerm(
+            func=table_mdp.feet_stance_final,
+            weight=-2.0,
+            params={
+                "window_s": 3.0,
+                "near_dist": 0.5,
+                "stance_width": 0.236,
+                "command_name": "pose_command",
+                "asset_cfg": SceneEntityCfg(
+                    "robot", body_names=["left_ankle_roll_link", "right_ankle_roll_link"], preserve_order=True
+                ),
+            },
+        )
+
+
+@configclass
+class TableStandDepthCubeBack10StanceEnvCfg_PLAY(TableStandDepthCubeBack10StanceEnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        _play(self)

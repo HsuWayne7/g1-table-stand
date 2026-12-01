@@ -253,3 +253,30 @@ def path_heading_tracking(env: ManagerBasedRLEnv, near_dist: float, std: float, 
     yaw_des = torch.where(front & (dist <= near_dist), term.heading_command_w, face_yaw)
     err = wrap_to_pi(yaw_des - term.robot.data.heading_w.torch)
     return torch.exp(-torch.square(err) / std**2)
+
+
+def feet_stance_final(
+    env: ManagerBasedRLEnv,
+    window_s: float,
+    near_dist: float,
+    stance_width: float,
+    command_name: str,
+    asset_cfg: SceneEntityCfg,
+) -> torch.Tensor:
+    """Feet side by side at the end: |dx_LR| + |width - stance_width| in the pelvis yaw frame.
+
+    L1 instead of the squared error of ``feet_stance_near``, so a 5-10 cm offset is still punished clearly.
+    Only in the last ``window_s`` seconds of the episode and closer than ``near_dist`` to the stand point.
+    ``asset_cfg.body_names`` must list the left foot first, then the right foot.
+    """
+    _, dist, _ = goal_errors(env, command_name)
+    robot = env.scene[asset_cfg.name]
+    ids = asset_cfg.body_ids
+    p = robot.data.body_link_pos_w.torch[:, ids] - robot.data.root_pos_w.torch[:, None, :]
+    q = yaw_quat(robot.data.root_link_quat_w.torch)
+    p_l = quat_apply_inverse(q, p[:, 0])
+    p_r = quat_apply_inverse(q, p[:, 1])
+    dx = p_l[:, 0] - p_r[:, 0]
+    width = p_l[:, 1] - p_r[:, 1]
+    remaining = env.max_episode_length_s - env.episode_length_buf * env.step_dt
+    return (dx.abs() + (width - stance_width).abs()) * ((remaining <= window_s) & (dist < near_dist))

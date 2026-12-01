@@ -76,6 +76,15 @@ _TASKS = {
         "table_stand_depth_env_cfg:TableStandDepthCubeBack05EnvCfg_PLAY",
         "TableStandDepthPPORunnerCfg",
     ),
+    # Back10 + feet side by side at the end (L1, last 3 s)
+    "Isaac-G1-TableStand-DepthCubeBack10Stance-v0": (
+        "table_stand_depth_env_cfg:TableStandDepthCubeBack10StanceEnvCfg",
+        "TableStandDepthPPORunnerCfg",
+    ),
+    "Isaac-G1-TableStand-DepthCubeBack10Stance-Play-v0": (
+        "table_stand_depth_env_cfg:TableStandDepthCubeBack10StanceEnvCfg_PLAY",
+        "TableStandDepthPPORunnerCfg",
+    ),
 }
 
 
