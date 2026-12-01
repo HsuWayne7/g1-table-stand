@@ -96,6 +96,39 @@ def _table_sensor(body: str) -> ContactSensorCfg:
     )
 
 
+# Static obstacle pillars (DepthCubeBack10Pillar): same height as the table, moved to random spots at every reset.
+PILLAR_RADIUS = 0.10
+PILLAR_HEIGHT = TABLE_SIZE[2]
+PILLAR_NAMES = ["pillar1", "pillar2"]
+
+
+def pillar_cfg(name: str, park_xy: tuple[float, float]) -> RigidObjectCfg:
+    """Kinematic cylinder; ``park_xy`` is only the spawn spot, the reset event moves it."""
+    return RigidObjectCfg(
+        prim_path="{ENV_REGEX_NS}/" + name.capitalize(),
+        spawn=sim_utils.CylinderCfg(
+            radius=PILLAR_RADIUS,
+            height=PILLAR_HEIGHT,
+            axis="Z",
+            rigid_props=sim_utils.RigidBodyPropertiesCfg(kinematic_enabled=True),
+            mass_props=sim_utils.MassPropertiesCfg(mass=10.0),
+            collision_props=sim_utils.CollisionPropertiesCfg(),
+            visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=(0.5, 0.5, 0.55)),
+        ),
+        init_state=RigidObjectCfg.InitialStateCfg(pos=(park_xy[0], park_xy[1], PILLAR_HEIGHT / 2)),
+    )
+
+
+def obstacle_sensor(body: str) -> ContactSensorCfg:
+    """Like ``_table_sensor`` but reports the force from the table and from each pillar (filter order: table,
+    pillar1, pillar2)."""
+    return ContactSensorCfg(
+        prim_path=f"{{ENV_REGEX_NS}}/Robot/{body}",
+        filter_prim_paths_expr=["{ENV_REGEX_NS}/Table"] + ["{ENV_REGEX_NS}/" + n.capitalize() for n in PILLAR_NAMES],
+        history_length=3,
+    )
+
+
 ##
 # Scenes
 ##

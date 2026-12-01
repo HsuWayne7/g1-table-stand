@@ -44,7 +44,7 @@ from humanoid_table import table_stand_depth_env_cfg as depth_cfgs
 DIRS = ["front", "side", "back"]
 DISTS = [1.5, 2.5, 3.5]
 HEADINGS = [0.0, 90.0, 180.0, 270.0]
-OUTCOMES = ["ok", "back", "side", "front", "table", "fell"]
+OUTCOMES = ["ok", "back", "side", "front", "table", "pillar", "fell"]
 
 configs = [(di, d, h) for di in DIRS for d in DISTS for h in HEADINGS]
 N = len(configs) * args_cli.reps
@@ -104,6 +104,18 @@ robot.write_root_velocity_to_sim_index(root_velocity=torch.zeros(N, 6, device=de
 env.scene.write_data_to_sim()
 env.sim.forward()
 env.scene.update(dt=0.0)
+# pillar tasks: re-place the pillars around the fixed starts (the reset event placed them around random starts)
+HAS_PILLARS = "pillar_params" in cfg.events.reset_base.params
+if HAS_PILLARS:
+    from humanoid_table.mdp.events import place_pillars
+
+    place_pillars(env, ids, pos[:, :2] - env.scene.env_origins[:, :2], **cfg.events.reset_base.params["pillar_params"])
+    env.scene.write_data_to_sim()
+    env.sim.forward()
+    env.scene.update(dt=0.0)
+    pillar_xy = torch.stack(
+        [env.scene[n].data.root_pos_w.torch[:, :2] - env.scene.env_origins[:, :2] for n in ("pillar1", "pillar2")], 1
+    )  # (N, 2, 2)
 obs = env.observation_manager.compute()
 
 policy = torch.jit.load(args_cli.policy, map_location=dev).eval()
@@ -206,7 +218,15 @@ fd, fp, fs = final_d.cpu(), final_path.cpu(), final_speed.cpu()
 outcome = []
 for i in range(N):
     if reason[i] in ("table_contact", "torso_contact"):
-        outcome.append("table")
+        # table or pillar: whichever surface was closer at the last step before the contact ended the episode
+        kind = "table"
+        if HAS_PILLARS:
+            dp = ((pillar_xy[i].cpu() - final_xy[i].cpu()).norm(dim=1) - 0.10).min()
+            du = max(abs(float(fx[i]) - 1.5) - 0.4, 0.0)
+            dv = max(abs(float(fy[i])) - 0.6, 0.0)
+            if dp < math.hypot(du, dv):
+                kind = "pillar"
+        outcome.append(kind)
     elif reason[i] == "fell":
         outcome.append("fell")
     elif fd[i] < 0.5:

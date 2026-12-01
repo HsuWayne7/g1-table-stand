@@ -429,3 +429,57 @@ class TableStandDepthCubeBack10Stance3EnvCfg_PLAY(TableStandDepthCubeBack10Stanc
     def __post_init__(self):
         super().__post_init__()
         _play(self)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# DepthCubeBack10Pillar: stance3 + two static pillars (r 0.10 m, table height) at random spots every reset.
+# The camera ray-casts the pillars too (track_mesh_transforms=True, they move at reset). Touching a pillar ends the
+# episode like touching the table (same sensors, filter = table + pillars; same -100 penalty).
+# The path rewards do not know about the pillars: avoiding them is learnt only from the contact termination.
+# ---------------------------------------------------------------------------------------------------------------
+from .scene_cfg import PILLAR_NAMES, STAND_POS_XY, TABLE_CONTACT_BODIES, obstacle_sensor, pillar_cfg  # noqa: E402
+
+PILLAR_PARAMS = {
+    "x_range": (STAND_POS_XY[0] - 3.5, STAND_POS_XY[0] + 4.0),
+    "y_range": (-3.5, 3.5),
+    "table_clear": 0.3 + 0.10,  # pillar center > 0.4 m from the table edge (gap >= 0.3 m)
+    "stand_clear": 0.7,
+    "robot_clear": 0.7,
+    "pillar_clear": 1.0,
+}
+
+DEPTH_CAMERA_HEAD_PILLARS = DEPTH_CAMERA_HEAD.replace(
+    mesh_prim_paths=list(DEPTH_CAMERA_HEAD.mesh_prim_paths)
+    + [
+        MultiMeshRayCasterCameraCfg.RaycastTargetCfg(prim_expr="{ENV_REGEX_NS}/" + n.capitalize(), track_mesh_transforms=True)
+        for n in PILLAR_NAMES
+    ],
+)
+
+
+@configclass
+class TableStandDepthCube10PillarSceneCfg(TableStandDepthCube10SceneCfg):
+    depth_camera = DEPTH_CAMERA_HEAD_PILLARS
+    pillar1 = pillar_cfg("pillar1", (-2.5, 3.5))
+    pillar2 = pillar_cfg("pillar2", (-2.5, -3.5))
+
+    def __post_init__(self):
+        for b in TABLE_CONTACT_BODIES:
+            setattr(self, f"table_contact_{b}", obstacle_sensor(b))
+
+
+@configclass
+class TableStandDepthCubeBack10PillarEnvCfg(TableStandDepthCubeBack10Stance3EnvCfg):
+    scene: TableStandDepthCube10PillarSceneCfg = TableStandDepthCube10PillarSceneCfg(num_envs=1024, env_spacing=8.0)
+
+    def __post_init__(self):
+        super().__post_init__()
+        self.events.reset_base.func = table_mdp.reset_root_and_pillars
+        self.events.reset_base.params["pillar_params"] = dict(PILLAR_PARAMS)
+
+
+@configclass
+class TableStandDepthCubeBack10PillarEnvCfg_PLAY(TableStandDepthCubeBack10PillarEnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        _play(self)

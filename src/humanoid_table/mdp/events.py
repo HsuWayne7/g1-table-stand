@@ -8,7 +8,7 @@ import torch
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.utils.math import quat_from_euler_xyz
 
-from ..scene_cfg import STAND_POS_XY, TABLE_CENTER_XY, TABLE_SIZE
+from ..scene_cfg import PILLAR_HEIGHT, PILLAR_NAMES, STAND_POS_XY, TABLE_CENTER_XY, TABLE_SIZE
 
 if TYPE_CHECKING:
     from isaaclab.envs import ManagerBasedRLEnv
@@ -71,6 +71,7 @@ def reset_root_around_goal(
     robot.write_root_velocity_to_sim_index(
         root_velocity=torch.zeros(n, 6, device=device), env_ids=env_ids
     )
+    return px, py  # env-frame start xy (used by reset_root_and_pillars; the event manager ignores it)
 
 
 def hold_default_joint_targets(
@@ -85,3 +86,71 @@ def hold_default_joint_targets(
     # all joints, as in the official reset_joints_to_default event; leg targets are overwritten by the action
     target = robot.data.default_joint_pos.torch[env_ids].clone()
     robot.set_joint_position_target_index(target=target, env_ids=env_ids)
+
+
+def place_pillars(
+    env: ManagerBasedRLEnv,
+    env_ids: torch.Tensor,
+    robot_xy: torch.Tensor,
+    x_range: tuple[float, float],
+    y_range: tuple[float, float],
+    table_clear: float,
+    stand_clear: float,
+    robot_clear: float,
+    pillar_clear: float,
+):
+    """Move the pillars (PILLAR_NAMES) to random env-frame spots, one after the other.
+
+    A spot is valid if its center is > ``table_clear`` from the table rectangle, > ``stand_clear`` from the stand
+    point, > ``robot_clear`` from ``robot_xy`` (env frame, (n, 2)) and > ``pillar_clear`` from the pillars already
+    placed. If no candidate is valid (rare), the pillar is parked at the far edge of the area (x_range[0], +-y).
+    """
+    n = len(env_ids)
+    device = env.device
+    placed = []
+    for k, name in enumerate(PILLAR_NAMES):
+        x = torch.empty(n, _NUM_PILLAR_CANDIDATES, device=device).uniform_(*x_range)
+        y = torch.empty(n, _NUM_PILLAR_CANDIDATES, device=device).uniform_(*y_range)
+        du = ((x - TABLE_CENTER_XY[0]).abs() - TABLE_SIZE[0] / 2).clamp(min=0.0)
+        dv = ((y - TABLE_CENTER_XY[1]).abs() - TABLE_SIZE[1] / 2).clamp(min=0.0)
+        valid = torch.sqrt(du * du + dv * dv) > table_clear
+        valid &= torch.hypot(x - STAND_POS_XY[0], y - STAND_POS_XY[1]) > stand_clear
+        valid &= torch.hypot(x - robot_xy[:, 0:1], y - robot_xy[:, 1:2]) > robot_clear
+        for q in placed:
+            valid &= torch.hypot(x - q[:, 0:1], y - q[:, 1:2]) > pillar_clear
+        first = torch.argmax(valid.int(), dim=1)
+        rows = torch.arange(n, device=device)
+        px, py = x[rows, first], y[rows, first]
+        none_valid = ~valid.any(dim=1)
+        px = torch.where(none_valid, torch.full_like(px, x_range[0]), px)
+        py = torch.where(none_valid, torch.full_like(py, y_range[1] if k % 2 == 0 else y_range[0]), py)
+        placed.append(torch.stack([px, py], dim=1))
+
+        obj = env.scene[name]
+        pose = torch.zeros(n, 7, device=device)
+        pose[:, 0] = px
+        pose[:, 1] = py
+        pose[:, 2] = PILLAR_HEIGHT / 2
+        pose[:, :3] += env.scene.env_origins[env_ids]
+        pose[:, 6] = 1.0  # identity quaternion (x, y, z, w)
+        obj.write_root_pose_to_sim_index(root_pose=pose, env_ids=env_ids)
+        obj.write_root_velocity_to_sim_index(root_velocity=torch.zeros(n, 6, device=device), env_ids=env_ids)
+
+
+_NUM_PILLAR_CANDIDATES = 64
+
+
+def reset_root_and_pillars(
+    env: ManagerBasedRLEnv,
+    env_ids: torch.Tensor,
+    radius_range: tuple[float, float],
+    keep_out_margin: float,
+    pillar_params: dict,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+    max_x: float | None = None,
+    behind_prob: float = 0.0,
+):
+    """``reset_root_around_goal``, then ``place_pillars`` around the new start (same params as before, so the
+    start-radius curriculum keeps working on ``radius_range``)."""
+    px, py = reset_root_around_goal(env, env_ids, radius_range, keep_out_margin, asset_cfg, max_x, behind_prob)
+    place_pillars(env, env_ids, torch.stack([px, py], dim=1), **pillar_params)

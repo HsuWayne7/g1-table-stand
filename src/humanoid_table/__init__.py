@@ -103,6 +103,15 @@ _TASKS = {
         "table_stand_depth_env_cfg:TableStandDepthCubeBack10Stance3EnvCfg_PLAY",
         "TableStandDepthPPORunnerCfg",
     ),
+    # Stance3 + two static pillars at random spots
+    "Isaac-G1-TableStand-DepthCubeBack10Pillar-v0": (
+        "table_stand_depth_env_cfg:TableStandDepthCubeBack10PillarEnvCfg",
+        "TableStandDepthPPORunnerCfg",
+    ),
+    "Isaac-G1-TableStand-DepthCubeBack10Pillar-Play-v0": (
+        "table_stand_depth_env_cfg:TableStandDepthCubeBack10PillarEnvCfg_PLAY",
+        "TableStandDepthPPORunnerCfg",
+    ),
 }
 
 
