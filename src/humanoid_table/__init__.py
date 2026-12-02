@@ -112,6 +112,15 @@ _TASKS = {
         "table_stand_depth_env_cfg:TableStandDepthCubeBack10PillarEnvCfg_PLAY",
         "TableStandDepthPPORunnerCfg",
     ),
+    # Pillar + pillar-proximity penalty, pillar1 on the path in 50% of the episodes
+    "Isaac-G1-TableStand-DepthCubeBack10Pillar2-v0": (
+        "table_stand_depth_env_cfg:TableStandDepthCubeBack10Pillar2EnvCfg",
+        "TableStandDepthPPORunnerCfg",
+    ),
+    "Isaac-G1-TableStand-DepthCubeBack10Pillar2-Play-v0": (
+        "table_stand_depth_env_cfg:TableStandDepthCubeBack10Pillar2EnvCfg_PLAY",
+        "TableStandDepthPPORunnerCfg",
+    ),
 }
 
 

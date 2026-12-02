@@ -483,3 +483,29 @@ class TableStandDepthCubeBack10PillarEnvCfg_PLAY(TableStandDepthCubeBack10Pillar
     def __post_init__(self):
         super().__post_init__()
         _play(self)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# DepthCubeBack10Pillar2: pillar + (1) penalty for being within 0.5 m of a pillar surface (signal before contact),
+# (2) in 50% of the episodes pillar1 is put on the straight line start -> stand point (more pillars in the way).
+# ---------------------------------------------------------------------------------------------------------------
+from .scene_cfg import PILLAR_RADIUS  # noqa: E402
+
+
+@configclass
+class TableStandDepthCubeBack10Pillar2EnvCfg(TableStandDepthCubeBack10PillarEnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        self.events.reset_base.params["pillar_params"]["on_path_prob"] = 0.5
+        self.rewards.pillar_proximity = RewTerm(
+            func=table_mdp.pillar_proximity,
+            weight=-2.0,
+            params={"clear_dist": 0.5, "pillar_radius": PILLAR_RADIUS, "pillar_names": list(PILLAR_NAMES)},
+        )
+
+
+@configclass
+class TableStandDepthCubeBack10Pillar2EnvCfg_PLAY(TableStandDepthCubeBack10Pillar2EnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        _play(self)

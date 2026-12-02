@@ -302,3 +302,25 @@ def feet_dx_final(
     dx = quat_apply_inverse(q, p[:, 0])[:, 0] - quat_apply_inverse(q, p[:, 1])[:, 0]
     remaining = env.max_episode_length_s - env.episode_length_buf * env.step_dt
     return dx.abs() * ((remaining <= window_s) & (dist < near_dist))
+
+
+def pillar_proximity(
+    env: ManagerBasedRLEnv,
+    clear_dist: float,
+    pillar_radius: float,
+    pillar_names: list[str],
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+) -> torch.Tensor:
+    """Too close to a pillar: sum over pillars of max(0, clear_dist - d), d = xy distance root -> pillar surface.
+
+    Gives a signal before the robot touches a pillar (contact only ends the episode). 0 when every pillar is
+    farther than ``clear_dist``.
+    """
+    robot = env.scene[asset_cfg.name]
+    root_xy = robot.data.root_pos_w.torch[:, :2]
+    pen = torch.zeros(env.num_envs, device=env.device)
+    for name in pillar_names:
+        p_xy = env.scene[name].data.root_pos_w.torch[:, :2]
+        d = torch.linalg.norm(root_xy - p_xy, dim=1) - pillar_radius
+        pen += (clear_dist - d).clamp(min=0.0)
+    return pen

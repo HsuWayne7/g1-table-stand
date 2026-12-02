@@ -98,12 +98,19 @@ def place_pillars(
     stand_clear: float,
     robot_clear: float,
     pillar_clear: float,
+    on_path_prob: float = 0.0,
+    on_path_frac: tuple[float, float] = (0.3, 0.7),
+    on_path_lateral: float = 0.2,
 ):
     """Move the pillars (PILLAR_NAMES) to random env-frame spots, one after the other.
 
     A spot is valid if its center is > ``table_clear`` from the table rectangle, > ``stand_clear`` from the stand
     point, > ``robot_clear`` from ``robot_xy`` (env frame, (n, 2)) and > ``pillar_clear`` from the pillars already
     placed. If no candidate is valid (rare), the pillar is parked at the far edge of the area (x_range[0], +-y).
+
+    With probability ``on_path_prob`` the first pillar is put on the straight line start -> stand point instead
+    (fraction ``on_path_frac`` of the way, +-``on_path_lateral`` m sideways). That spot must pass the same checks;
+    if it does not, the random candidates are used as usual.
     """
     n = len(env_ids)
     device = env.device
@@ -116,6 +123,23 @@ def place_pillars(
         valid = torch.sqrt(du * du + dv * dv) > table_clear
         valid &= torch.hypot(x - STAND_POS_XY[0], y - STAND_POS_XY[1]) > stand_clear
         valid &= torch.hypot(x - robot_xy[:, 0:1], y - robot_xy[:, 1:2]) > robot_clear
+        if k == 0 and on_path_prob > 0.0:
+            # candidate 0 -> a spot on the straight line start -> stand point (only for the chosen envs)
+            sx, sy = robot_xy[:, 0], robot_xy[:, 1]
+            ex, ey = STAND_POS_XY[0] - sx, STAND_POS_XY[1] - sy
+            length = torch.hypot(ex, ey).clamp(min=1e-6)
+            f = torch.empty(n, device=device).uniform_(*on_path_frac)
+            lat = torch.empty(n, device=device).uniform_(-on_path_lateral, on_path_lateral)
+            cx = sx + f * ex - lat * ey / length
+            cy = sy + f * ey + lat * ex / length
+            use = torch.rand(n, device=device) < on_path_prob
+            x[:, 0] = torch.where(use, cx, x[:, 0])
+            y[:, 0] = torch.where(use, cy, y[:, 0])
+            du = ((x - TABLE_CENTER_XY[0]).abs() - TABLE_SIZE[0] / 2).clamp(min=0.0)
+            dv = ((y - TABLE_CENTER_XY[1]).abs() - TABLE_SIZE[1] / 2).clamp(min=0.0)
+            valid = torch.sqrt(du * du + dv * dv) > table_clear
+            valid &= torch.hypot(x - STAND_POS_XY[0], y - STAND_POS_XY[1]) > stand_clear
+            valid &= torch.hypot(x - robot_xy[:, 0:1], y - robot_xy[:, 1:2]) > robot_clear
         for q in placed:
             valid &= torch.hypot(x - q[:, 0:1], y - q[:, 1:2]) > pillar_clear
         first = torch.argmax(valid.int(), dim=1)
