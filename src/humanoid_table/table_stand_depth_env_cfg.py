@@ -509,3 +509,33 @@ class TableStandDepthCubeBack10Pillar2EnvCfg_PLAY(TableStandDepthCubeBack10Pilla
     def __post_init__(self):
         super().__post_init__()
         _play(self)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# DepthCubeBack10Pillar3 (trained from scratch, pure vision): pillar2 with
+#   * pillar_proximity -2 -> -20 (pillar2's per-episode value was ~-0.005, negligible next to the -100 contact),
+#   * pillar_approach -5: speed toward a pillar within 1 m of its surface (tells the direction: go sideways),
+#   * path velocity / heading tracking x0.3 within 0.8 m of a pillar (the path ignores the pillars).
+# ---------------------------------------------------------------------------------------------------------------
+_PILLAR_RELAX = {"pillar_names": list(PILLAR_NAMES), "pillar_radius": PILLAR_RADIUS, "relax_dist": 0.8, "relax_scale": 0.3}
+
+
+@configclass
+class TableStandDepthCubeBack10Pillar3EnvCfg(TableStandDepthCubeBack10Pillar2EnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        self.rewards.pillar_proximity.weight = -20.0
+        self.rewards.pillar_approach = RewTerm(
+            func=table_mdp.pillar_approach,
+            weight=-5.0,
+            params={"near_dist": 1.0, "pillar_radius": PILLAR_RADIUS, "pillar_names": list(PILLAR_NAMES)},
+        )
+        self.rewards.goal_velocity.params.update(_PILLAR_RELAX)
+        self.rewards.heading_track.params.update(_PILLAR_RELAX)
+
+
+@configclass
+class TableStandDepthCubeBack10Pillar3EnvCfg_PLAY(TableStandDepthCubeBack10Pillar3EnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        _play(self)

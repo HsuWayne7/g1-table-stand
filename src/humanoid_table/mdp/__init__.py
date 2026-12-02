@@ -24,6 +24,7 @@ from .rewards import (  # noqa: F401
     path_position_progress,
     path_position_tanh,
     path_velocity_tracking,
+    pillar_approach,
     pillar_proximity,
     position_final_window,
     position_progress,

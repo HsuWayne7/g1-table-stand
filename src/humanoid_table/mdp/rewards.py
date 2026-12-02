@@ -232,16 +232,50 @@ class path_position_progress(ManagerTermBase):
         return reward
 
 
-def path_velocity_tracking(env: ManagerBasedRLEnv, max_speed: float, std: float, command_name: str) -> torch.Tensor:
-    """exp(-|v_xy - v_des|^2 / std^2), v_des = path direction * min(max_speed, path_dist)."""
+def _pillar_relax(env: ManagerBasedRLEnv, robot, pillar_names, pillar_radius: float, relax_dist: float, relax_scale: float):
+    """Factor relax_scale where the root is within relax_dist of a pillar surface, else 1 (1 everywhere if no pillars)."""
+    if not pillar_names or relax_dist <= 0.0:
+        return 1.0
+    root_xy = robot.data.root_pos_w.torch[:, :2]
+    d = torch.stack(
+        [torch.linalg.norm(root_xy - env.scene[n].data.root_pos_w.torch[:, :2], dim=1) for n in pillar_names], 1
+    ).min(dim=1).values - pillar_radius
+    return torch.where(d < relax_dist, relax_scale, 1.0)
+
+
+def path_velocity_tracking(
+    env: ManagerBasedRLEnv,
+    max_speed: float,
+    std: float,
+    command_name: str,
+    pillar_names: list[str] | None = None,
+    pillar_radius: float = 0.0,
+    relax_dist: float = 0.0,
+    relax_scale: float = 1.0,
+) -> torch.Tensor:
+    """exp(-|v_xy - v_des|^2 / std^2), v_des = path direction * min(max_speed, path_dist).
+
+    Optional: multiplied by ``relax_scale`` within ``relax_dist`` of a pillar surface (the path ignores pillars, so
+    walking around one should not cost the full path reward). Default: no change.
+    """
     path_dist, move_dir, _, _ = table_path(env, command_name)
     robot = env.command_manager.get_term(command_name).robot
     v_des = move_dir * path_dist.clamp(max=max_speed).unsqueeze(1)
     v = robot.data.root_lin_vel_w.torch[:, :2]
-    return torch.exp(-torch.sum(torch.square(v - v_des), dim=1) / std**2)
+    rew = torch.exp(-torch.sum(torch.square(v - v_des), dim=1) / std**2)
+    return rew * _pillar_relax(env, robot, pillar_names, pillar_radius, relax_dist, relax_scale)
 
 
-def path_heading_tracking(env: ManagerBasedRLEnv, near_dist: float, std: float, command_name: str) -> torch.Tensor:
+def path_heading_tracking(
+    env: ManagerBasedRLEnv,
+    near_dist: float,
+    std: float,
+    command_name: str,
+    pillar_names: list[str] | None = None,
+    pillar_radius: float = 0.0,
+    relax_dist: float = 0.0,
+    relax_scale: float = 1.0,
+) -> torch.Tensor:
     """exp(-yaw_err^2 / std^2).
 
     Front region: like heading_tracking (face the stand point when far, the goal heading when near).
@@ -252,7 +286,8 @@ def path_heading_tracking(env: ManagerBasedRLEnv, near_dist: float, std: float, 
     _, dist, _ = goal_errors(env, command_name)
     yaw_des = torch.where(front & (dist <= near_dist), term.heading_command_w, face_yaw)
     err = wrap_to_pi(yaw_des - term.robot.data.heading_w.torch)
-    return torch.exp(-torch.square(err) / std**2)
+    rew = torch.exp(-torch.square(err) / std**2)
+    return rew * _pillar_relax(env, term.robot, pillar_names, pillar_radius, relax_dist, relax_scale)
 
 
 def feet_stance_final(
@@ -323,4 +358,27 @@ def pillar_proximity(
         p_xy = env.scene[name].data.root_pos_w.torch[:, :2]
         d = torch.linalg.norm(root_xy - p_xy, dim=1) - pillar_radius
         pen += (clear_dist - d).clamp(min=0.0)
+    return pen
+
+
+def pillar_approach(
+    env: ManagerBasedRLEnv,
+    near_dist: float,
+    pillar_radius: float,
+    pillar_names: list[str],
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+) -> torch.Tensor:
+    """Walking toward a close pillar: sum over pillars within ``near_dist`` (surface) of max(0, v_xy . unit(pillar - root)).
+
+    Only the speed component toward the pillar counts, so side-stepping or backing away is free.
+    """
+    robot = env.scene[asset_cfg.name]
+    root_xy = robot.data.root_pos_w.torch[:, :2]
+    v = robot.data.root_lin_vel_w.torch[:, :2]
+    pen = torch.zeros(env.num_envs, device=env.device)
+    for name in pillar_names:
+        to_p = env.scene[name].data.root_pos_w.torch[:, :2] - root_xy
+        dist = torch.linalg.norm(to_p, dim=1)
+        v_toward = (v * to_p).sum(dim=1) / dist.clamp(min=1e-6)
+        pen += v_toward.clamp(min=0.0) * (dist - pillar_radius < near_dist)
     return pen

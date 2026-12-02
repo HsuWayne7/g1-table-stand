@@ -121,6 +121,15 @@ _TASKS = {
         "table_stand_depth_env_cfg:TableStandDepthCubeBack10Pillar2EnvCfg_PLAY",
         "TableStandDepthPPORunnerCfg",
     ),
+    # Pillar2 + stronger proximity, approach-speed penalty, path rewards relaxed near pillars (from scratch)
+    "Isaac-G1-TableStand-DepthCubeBack10Pillar3-v0": (
+        "table_stand_depth_env_cfg:TableStandDepthCubeBack10Pillar3EnvCfg",
+        "TableStandDepthPPORunnerCfg",
+    ),
+    "Isaac-G1-TableStand-DepthCubeBack10Pillar3-Play-v0": (
+        "table_stand_depth_env_cfg:TableStandDepthCubeBack10Pillar3EnvCfg_PLAY",
+        "TableStandDepthPPORunnerCfg",
+    ),
 }
 
 
