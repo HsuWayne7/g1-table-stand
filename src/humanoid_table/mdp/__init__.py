@@ -34,3 +34,21 @@ from .rewards import (  # noqa: F401
 )
 from .perception import perceived_goal, reset_perception  # noqa: F401
 from .terminations import table_contact  # noqa: F401
+from .ball import (  # noqa: F401
+    BallCommand,
+    BallCommandCfg,
+    BallCurriculum,
+    all_balls_done,
+    all_done_time_bonus,
+    ball_heading_tracking,
+    ball_penetration,
+    ball_progress,
+    ball_state,
+    ball_success,
+    ball_velocity_tracking,
+    feet_air_time_far_ball,
+    feet_stance_near_ball,
+    joint_deviation_near_ball,
+    lateral_walk_far_ball,
+    stand_still_near_ball,
+)

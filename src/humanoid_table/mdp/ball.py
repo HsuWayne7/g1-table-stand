@@ -1,0 +1,409 @@
+"""Ball-touch task: find a floating ball with the head depth camera, touch it with the body, stop and stand.
+
+The ball is a kinematic sphere without collision (only the depth camera sees it). A "touch" is decided by
+distance: the robot body is approximated by a few proxy spheres (palms, elbows, belly, chest, head); the touch gap
+is the smallest surface-to-surface distance from a proxy sphere to the ball (negative = overlapping).
+
+One ball is "done" when the robot touches it (gap < ``touch_margin``, not deeper than ``max_penetration``) and stands
+still (|v_xy| < ``still_lin``, |yaw rate| < ``still_ang``) for ``hold_s`` seconds. The ball then jumps to a new random
+spot around the robot. After ``num_balls`` balls the episode ends (termination ``all_balls_done``).
+
+Everything is kept in the command term ``BallCommand`` (name ``ball`` in the env cfg). Order inside one env step
+(ManagerBasedRLEnv.step): terminations -> rewards -> resets -> commands. So a ball finished in the command update of
+step t is seen by the terminations / rewards of step t+1 (flag ``success_step``), then cleared.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Sequence
+from typing import TYPE_CHECKING
+
+import torch
+
+from isaaclab.managers import CommandTerm, CommandTermCfg, ManagerTermBase, SceneEntityCfg
+from isaaclab.utils.configclass import configclass
+from isaaclab.utils.math import quat_apply, quat_apply_inverse, wrap_to_pi, yaw_quat
+
+if TYPE_CHECKING:
+    from isaaclab.envs import ManagerBasedRLEnv
+    from isaaclab.managers import CurriculumTermCfg, RewardTermCfg
+
+# (body name, offset in the body frame (m), proxy sphere radius (m)).
+# Measured at the default pose (root/pelvis z 0.748): palms (0.21, +-0.16, 0.82), elbow_roll (0.09, +-0.16, 0.83),
+# shoulders z 1.01, imu z 0.90. torso_link's frame sits at the pelvis, so chest / belly / head are offsets from it.
+TOUCH_PROXIES = [
+    ("left_palm_link", (0.0, 0.0, 0.0), 0.04),
+    ("right_palm_link", (0.0, 0.0, 0.0), 0.04),
+    ("left_elbow_roll_link", (0.0, 0.0, 0.0), 0.04),
+    ("right_elbow_roll_link", (0.0, 0.0, 0.0), 0.04),
+    ("torso_link", (0.03, 0.0, 0.08), 0.10),  # belly, z ~0.83
+    ("torso_link", (0.03, 0.0, 0.25), 0.11),  # chest, z ~1.00, front surface x ~0.14
+    ("torso_link", (0.0, 0.0, 0.43), 0.09),  # head, z ~1.18
+]
+
+
+class BallCommand(CommandTerm):
+    """Ball position, touch / hold state and the count of finished balls. ``command`` = ball in the robot yaw
+    frame (x, y, z relative to the root), for the critic only."""
+
+    cfg: BallCommandCfg
+
+    def __init__(self, cfg: BallCommandCfg, env: ManagerBasedRLEnv):
+        super().__init__(cfg, env)
+        self.robot = env.scene[cfg.asset_name]
+        self.ball = env.scene[cfg.ball_name]
+        n, dev = self.num_envs, self.device
+        self.ball_pos_w = torch.zeros(n, 3, device=dev)
+        self.hold_time = torch.zeros(n, device=dev)
+        self.balls_done = torch.zeros(n, dtype=torch.long, device=dev)
+        self.success_step = torch.zeros(n, dtype=torch.bool, device=dev)
+        self.all_done = torch.zeros(n, dtype=torch.bool, device=dev)
+        self.ball_start_t = torch.zeros(n, device=dev)  # episode time when the current ball appeared
+        self.ball_time_sum = torch.zeros(n, device=dev)  # summed time of the finished balls
+        # curriculum-controlled
+        self.dist_range = tuple(cfg.dist_range)
+        self.half_angle = math.radians(cfg.half_angle_deg)
+        # proxies
+        names = [p[0] for p in TOUCH_PROXIES]
+        uniq = sorted(set(names), key=names.index)
+        ids, _ = self.robot.find_bodies(uniq, preserve_order=True)
+        self._proxy_body = torch.tensor([ids[uniq.index(nm)] for nm in names], device=dev)
+        self._proxy_off = torch.tensor([p[1] for p in TOUCH_PROXIES], device=dev)
+        self._proxy_r = torch.tensor([p[2] for p in TOUCH_PROXIES], device=dev)
+        self.metrics["touch_gap"] = torch.zeros(n, device=dev)
+
+    def __str__(self) -> str:
+        return f"BallCommand: {self.cfg.num_balls} balls, r {self.cfg.ball_radius} m"
+
+    # ------------------------------------------------------------------ geometry
+    @property
+    def command(self) -> torch.Tensor:
+        vec_w = self.ball_pos_w - self.robot.data.root_pos_w.torch
+        return quat_apply_inverse(yaw_quat(self.robot.data.root_link_quat_w.torch), vec_w)
+
+    def proxy_points_w(self) -> torch.Tensor:
+        """(N, P, 3) world positions of the proxy sphere centers."""
+        pos = self.robot.data.body_link_pos_w.torch[:, self._proxy_body]
+        quat = self.robot.data.body_link_quat_w.torch[:, self._proxy_body]
+        off = self._proxy_off.unsqueeze(0).expand(pos.shape[0], -1, -1)
+        return pos + quat_apply(quat.reshape(-1, 4), off.reshape(-1, 3)).reshape(pos.shape)
+
+    def touch_gap(self) -> torch.Tensor:
+        """(N,) smallest surface distance proxy sphere <-> ball (m), negative when overlapping."""
+        d = torch.linalg.norm(self.proxy_points_w() - self.ball_pos_w.unsqueeze(1), dim=-1)
+        return (d - self._proxy_r - self.cfg.ball_radius).min(dim=1).values
+
+    def ball_xy_dist(self) -> torch.Tensor:
+        return torch.linalg.norm(self.ball_pos_w[:, :2] - self.robot.data.root_pos_w.torch[:, :2], dim=1)
+
+    def episode_time(self) -> torch.Tensor:
+        return self._env.episode_length_buf.float() * self._env.step_dt
+
+    # ------------------------------------------------------------------ placement
+    def place_ball(self, env_ids: torch.Tensor):
+        """New random ball for ``env_ids`` around the robot's current position and heading."""
+        n = len(env_ids)
+        if n == 0:
+            return
+        dev = self.device
+        k = 32
+        root = self.robot.data.root_pos_w.torch[env_ids, :2]
+        heading = self.robot.data.heading_w.torch[env_ids]
+        origin = self._env.scene.env_origins[env_ids, :2]
+        lo = max(self.dist_range[0], self.cfg.min_dist)
+        hi = max(self.dist_range[1], lo)
+        r = torch.empty(n, k, device=dev).uniform_(lo, hi)
+        a = heading.unsqueeze(1) + torch.empty(n, k, device=dev).uniform_(-self.half_angle, self.half_angle)
+        x = root[:, 0:1] + r * torch.cos(a)
+        y = root[:, 1:2] + r * torch.sin(a)
+        valid = torch.hypot(x - origin[:, 0:1], y - origin[:, 1:2]) < self.cfg.area_radius
+        first = torch.argmax(valid.int(), dim=1)
+        rows = torch.arange(n, device=dev)
+        bx, by = x[rows, first], y[rows, first]
+        # fallback (robot near the area edge, no candidate inside): toward the env origin, min_dist + 0.5 away
+        none = ~valid.any(dim=1)
+        if none.any():
+            to_o = origin[none] - root[none]
+            u = to_o / torch.linalg.norm(to_o, dim=1, keepdim=True).clamp(min=1e-6)
+            fb = root[none] + u * (self.cfg.min_dist + 0.5)
+            bx[none], by[none] = fb[:, 0], fb[:, 1]
+        bz = torch.empty(n, device=dev).uniform_(*self.cfg.height_range)
+        self.ball_pos_w[env_ids] = torch.stack([bx, by, bz], dim=1)
+        pose = torch.zeros(n, 7, device=dev)
+        pose[:, :3] = self.ball_pos_w[env_ids]
+        pose[:, 6] = 1.0  # identity quaternion (x, y, z, w)
+        self.ball.write_root_pose_to_sim_index(root_pose=pose, env_ids=env_ids)
+        self.ball.write_root_velocity_to_sim_index(root_velocity=torch.zeros(n, 6, device=dev), env_ids=env_ids)
+        self.ball_start_t[env_ids] = self.episode_time()[env_ids]
+        self.hold_time[env_ids] = 0.0
+
+    # ------------------------------------------------------------------ CommandTerm hooks
+    def reset(self, env_ids: Sequence[int] | None = None) -> dict[str, float]:
+        if env_ids is None:
+            env_ids = torch.arange(self.num_envs, device=self.device)
+        # episode summary of the envs being reset (state is still the end-of-episode state here)
+        done = self.balls_done[env_ids].float()
+        log = self._env.extras.setdefault("log", {})
+        log["Metrics/balls_done"] = done.mean().item()
+        log["Metrics/all_balls_rate"] = self.all_done[env_ids].float().mean().item()
+        total = done.sum().item()
+        if total > 0:
+            log["Metrics/time_per_ball"] = self.ball_time_sum[env_ids].sum().item() / total
+        return super().reset(env_ids)
+
+    def _resample_command(self, env_ids: Sequence[int]):
+        env_ids = torch.as_tensor(env_ids, device=self.device)
+        self.balls_done[env_ids] = 0
+        self.success_step[env_ids] = False
+        self.all_done[env_ids] = False
+        self.ball_time_sum[env_ids] = 0.0
+        self.place_ball(env_ids)
+        self.ball_start_t[env_ids] = 0.0
+
+    def _update_metrics(self):
+        self.metrics["touch_gap"] = self.touch_gap()
+
+    def _update_command(self):
+        self.success_step[:] = False
+        gap = self.touch_gap()
+        v = self.robot.data.root_lin_vel_w.torch[:, :2].norm(dim=1)
+        w = self.robot.data.root_ang_vel_w.torch[:, 2].abs()
+        ok = (
+            (gap < self.cfg.touch_margin)
+            & (gap > -self.cfg.max_penetration)
+            & (v < self.cfg.still_lin)
+            & (w < self.cfg.still_ang)
+            & ~self.all_done
+        )
+        self.hold_time = torch.where(ok, self.hold_time + self._env.step_dt, torch.zeros_like(self.hold_time))
+        fin = self.hold_time >= self.cfg.hold_s
+        if fin.any():
+            ids = fin.nonzero().flatten()
+            self.ball_time_sum[ids] += self.episode_time()[ids] - self.ball_start_t[ids]
+            self.balls_done[ids] += 1
+            self.success_step[ids] = True
+            self.hold_time[ids] = 0.0
+            last = self.balls_done[ids] >= self.cfg.num_balls
+            self.all_done[ids[last]] = True
+            self.place_ball(ids[~last])
+
+
+@configclass
+class BallCommandCfg(CommandTermCfg):
+    class_type: type = BallCommand
+
+    asset_name: str = "robot"
+    ball_name: str = "ball"
+    ball_radius: float = 0.10
+    num_balls: int = 5
+    dist_range: tuple[float, float] = (1.0, 5.0)
+    """Horizontal distance robot root -> ball center at spawn (changed by the curriculum)."""
+    half_angle_deg: float = 180.0
+    """Ball direction relative to the robot heading is within +-half_angle (changed by the curriculum)."""
+    height_range: tuple[float, float] = (0.8, 1.1)
+    """Ball center height above the ground."""
+    area_radius: float = 4.0
+    """Ball centers stay within this distance of the env origin (robots do not walk into other envs)."""
+    min_dist: float = 1.0
+    """Never closer than this to the robot root (also when the curriculum or the area limit shrinks the range)."""
+    touch_margin: float = 0.03
+    max_penetration: float = 0.05
+    still_lin: float = 0.15
+    still_ang: float = 0.5
+    hold_s: float = 0.5
+
+
+def _ball(env: ManagerBasedRLEnv, command_name: str) -> BallCommand:
+    return env.command_manager.get_term(command_name)
+
+
+# ====================================================================== observations (critic, privileged)
+def ball_state(env: ManagerBasedRLEnv, command_name: str) -> torch.Tensor:
+    """(N, 6): ball in the robot yaw frame (x, y, z), touch gap, hold progress, finished-ball fraction."""
+    t = _ball(env, command_name)
+    return torch.cat(
+        [
+            t.command,
+            t.touch_gap().unsqueeze(1),
+            (t.hold_time / t.cfg.hold_s).unsqueeze(1),
+            (t.balls_done.float() / t.cfg.num_balls).unsqueeze(1),
+        ],
+        dim=1,
+    )
+
+
+# ====================================================================== terminations
+def all_balls_done(env: ManagerBasedRLEnv, command_name: str) -> torch.Tensor:
+    return _ball(env, command_name).all_done
+
+
+# ====================================================================== rewards (task)
+def ball_success(env: ManagerBasedRLEnv, command_name: str) -> torch.Tensor:
+    """1 on the step after a ball was finished."""
+    return _ball(env, command_name).success_step.float()
+
+
+def all_done_time_bonus(env: ManagerBasedRLEnv, command_name: str) -> torch.Tensor:
+    """Remaining episode time (s) on the step after the last ball was finished: earlier = more."""
+    t = _ball(env, command_name)
+    remaining = env.max_episode_length_s - t.episode_time()
+    return t.all_done.float() * t.success_step.float() * remaining
+
+
+def ball_velocity_tracking(
+    env: ManagerBasedRLEnv, max_speed: float, slow_gain: float, std: float, command_name: str
+) -> torch.Tensor:
+    """exp(-|v_xy - v_des|^2 / std^2), v_des = unit(ball_xy - root_xy) * min(max_speed, slow_gain * max(gap, 0)).
+
+    Full speed far away, slows down linearly within max_speed / slow_gain of the ball surface, 0 when touching.
+    """
+    t = _ball(env, command_name)
+    vec = t.ball_pos_w[:, :2] - t.robot.data.root_pos_w.torch[:, :2]
+    u = vec / torch.linalg.norm(vec, dim=1, keepdim=True).clamp(min=1e-6)
+    speed = (slow_gain * t.touch_gap().clamp(min=0.0)).clamp(max=max_speed)
+    v_des = u * speed.unsqueeze(1)
+    v = t.robot.data.root_lin_vel_w.torch[:, :2]
+    return torch.exp(-torch.sum(torch.square(v - v_des), dim=1) / std**2)
+
+
+class ball_progress(ManagerTermBase):
+    """(gap_prev - gap) / dt clipped to [-max_speed, max_speed]; 0 on the first step of each new ball."""
+
+    def __init__(self, cfg: RewardTermCfg, env: ManagerBasedRLEnv):
+        super().__init__(cfg, env)
+        self._prev = torch.zeros(env.num_envs, device=env.device)
+        self._prev_count = torch.full((env.num_envs,), -1, dtype=torch.long, device=env.device)
+
+    def reset(self, env_ids=None):
+        if env_ids is None:
+            env_ids = slice(None)
+        self._prev_count[env_ids] = -1
+
+    def __call__(self, env: ManagerBasedRLEnv, max_speed: float, command_name: str) -> torch.Tensor:
+        t = _ball(env, command_name)
+        gap = t.touch_gap().clamp(min=0.0)
+        valid = self._prev_count == t.balls_done
+        speed = ((self._prev - gap) / env.step_dt).clamp(-max_speed, max_speed)
+        self._prev = gap.clone()
+        self._prev_count = t.balls_done.clone()
+        return torch.where(valid & ~t.all_done, speed, torch.zeros_like(speed))
+
+
+def ball_heading_tracking(env: ManagerBasedRLEnv, std: float, command_name: str) -> torch.Tensor:
+    """exp(-yaw_err^2 / std^2), yaw_err = direction to the ball - robot heading (camera looks where the ball is)."""
+    t = _ball(env, command_name)
+    vec = t.ball_pos_w[:, :2] - t.robot.data.root_pos_w.torch[:, :2]
+    err = wrap_to_pi(torch.atan2(vec[:, 1], vec[:, 0]) - t.robot.data.heading_w.torch)
+    return torch.exp(-torch.square(err) / std**2)
+
+
+def ball_penetration(env: ManagerBasedRLEnv, free_depth: float, command_name: str) -> torch.Tensor:
+    """max(0, -gap - free_depth): how far a proxy sphere is inside the ball beyond ``free_depth`` (m)."""
+    return (-_ball(env, command_name).touch_gap() - free_depth).clamp(min=0.0)
+
+
+def _near(env: ManagerBasedRLEnv, near_gap: float, command_name: str) -> torch.Tensor:
+    return (_ball(env, command_name).touch_gap() < near_gap).float()
+
+
+def stand_still_near_ball(
+    env: ManagerBasedRLEnv, near_gap: float, command_name: str, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")
+) -> torch.Tensor:
+    """|v_xy|^2 + yaw_rate^2 when the touch gap is below ``near_gap`` (negative weight)."""
+    robot = env.scene[asset_cfg.name]
+    lin = torch.sum(robot.data.root_lin_vel_b.torch[:, :2] ** 2, dim=1)
+    ang = robot.data.root_ang_vel_b.torch[:, 2] ** 2
+    return (lin + ang) * _near(env, near_gap, command_name)
+
+
+def feet_stance_near_ball(
+    env: ManagerBasedRLEnv, near_gap: float, stance_width: float, command_name: str, asset_cfg: SceneEntityCfg
+) -> torch.Tensor:
+    """Feet side by side when at the ball: |dx_LR| + |width - stance_width| (L1, pelvis yaw frame).
+    ``asset_cfg.body_names``: left foot first, then right foot."""
+    robot = env.scene[asset_cfg.name]
+    p = robot.data.body_link_pos_w.torch[:, asset_cfg.body_ids] - robot.data.root_pos_w.torch[:, None, :]
+    q = yaw_quat(robot.data.root_link_quat_w.torch)
+    p_l = quat_apply_inverse(q, p[:, 0])
+    p_r = quat_apply_inverse(q, p[:, 1])
+    return ((p_l[:, 0] - p_r[:, 0]).abs() + (p_l[:, 1] - p_r[:, 1] - stance_width).abs()) * _near(
+        env, near_gap, command_name
+    )
+
+
+def joint_deviation_near_ball(
+    env: ManagerBasedRLEnv, near_gap: float, command_name: str, asset_cfg: SceneEntityCfg
+) -> torch.Tensor:
+    """Sum |q - q_default| when at the ball (negative weight): stand in the default posture."""
+    robot = env.scene[asset_cfg.name]
+    ids = asset_cfg.joint_ids
+    dev = robot.data.joint_pos.torch[:, ids] - robot.data.default_joint_pos.torch[:, ids]
+    return torch.sum(dev.abs(), dim=1) * _near(env, near_gap, command_name)
+
+
+def feet_air_time_far_ball(
+    env: ManagerBasedRLEnv, far_gap: float, threshold: float, command_name: str, sensor_cfg: SceneEntityCfg
+) -> torch.Tensor:
+    """Official biped air-time reward (same as ``feet_air_time_far``), only while the gap is above ``far_gap``."""
+    sensor = env.scene.sensors[sensor_cfg.name]
+    air_time = sensor.data.current_air_time.torch[:, sensor_cfg.body_ids]
+    contact_time = sensor.data.current_contact_time.torch[:, sensor_cfg.body_ids]
+    in_contact = contact_time > 0.0
+    in_mode_time = torch.where(in_contact, contact_time, air_time)
+    single_stance = torch.sum(in_contact.int(), dim=1) == 1
+    reward = torch.min(torch.where(single_stance.unsqueeze(-1), in_mode_time, 0.0), dim=1)[0]
+    reward = torch.clamp(reward, max=threshold)
+    return reward * (_ball(env, command_name).touch_gap() > far_gap)
+
+
+def lateral_walk_far_ball(
+    env: ManagerBasedRLEnv, far_gap: float, command_name: str, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")
+) -> torch.Tensor:
+    """|sideways speed| (pelvis yaw frame) while far from the ball: walk facing forward (camera sees the way)."""
+    robot = env.scene[asset_cfg.name]
+    v_b = quat_apply_inverse(yaw_quat(robot.data.root_link_quat_w.torch), robot.data.root_lin_vel_w.torch)
+    return v_b[:, 1].abs() * (_ball(env, command_name).touch_gap() > far_gap)
+
+
+# ====================================================================== curriculum
+class BallCurriculum(ManagerTermBase):
+    """Widen the ball spawn area in levels when enough balls are finished.
+
+    ``levels``: list of (max distance (m), half angle (deg)); the min distance stays at the cfg value. Every
+    ``num_envs`` finished episodes the finished-ball fraction (balls_done / num_balls, averaged) is checked; above
+    ``promote_rate`` the next level is used. Runs before the resets, so the ball state is the end-of-episode state.
+    """
+
+    def __init__(self, cfg: CurriculumTermCfg, env: ManagerBasedRLEnv):
+        super().__init__(cfg, env)
+        self._level = 0
+        self._count = 0
+        self._sum = 0.0
+        self._last = 0.0
+        self._applied = False
+
+    def _apply(self, t: BallCommand, levels):
+        d, a = levels[self._level]
+        t.dist_range = (t.cfg.dist_range[0], d)
+        t.half_angle = math.radians(a)
+
+    def __call__(
+        self, env: ManagerBasedRLEnv, env_ids: torch.Tensor, command_name: str, levels: list, promote_rate: float
+    ) -> dict[str, float]:
+        t = _ball(env, command_name)
+        if not self._applied:
+            self._apply(t, levels)
+            self._applied = True
+        if len(env_ids) > 0:
+            self._sum += (t.balls_done[env_ids].float() / t.cfg.num_balls).sum().item()
+            self._count += len(env_ids)
+        if self._count >= env.num_envs:
+            self._last = self._sum / self._count
+            if self._last > promote_rate and self._level < len(levels) - 1:
+                self._level += 1
+                self._apply(t, levels)
+            self._count = 0
+            self._sum = 0.0
+        d, a = levels[self._level]
+        return {"level": float(self._level), "max_dist": d, "half_angle_deg": a, "ball_fraction": self._last}

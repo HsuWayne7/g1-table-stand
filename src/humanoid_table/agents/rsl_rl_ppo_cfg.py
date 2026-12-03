@@ -114,3 +114,13 @@ class TableStandDepthPPORunnerCfg(TableStandPPORunnerCfg):
             activation="elu",
         ),
     )
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Ball touch (pure vision, PPO from scratch): actor = proprioception ("policy") + depth image; critic privileged
+# ---------------------------------------------------------------------------------------------------------------
+@configclass
+class BallTouchPPORunnerCfg(TableStandDepthPPORunnerCfg):
+    experiment_name = "g1_ball_touch"
+    max_iterations = 6000
+    obs_groups = {"actor": ["policy", "depth"], "critic": ["critic"]}

@@ -139,6 +139,12 @@ _TASKS = {
         "table_stand_depth_env_cfg:TableStandDepthCubeBack10Pillar4EnvCfg_PLAY",
         "TableStandDepthPPORunnerCfg",
     ),
+    # Ball touch: empty field, find a floating ball with the depth camera, touch it, stop and stand (as fast as possible)
+    "Isaac-G1-BallTouch-v0": ("ball_touch_env_cfg:BallTouchEnvCfg", "BallTouchPPORunnerCfg"),
+    "Isaac-G1-BallTouch-Play-v0": ("ball_touch_env_cfg:BallTouchEnvCfg_PLAY", "BallTouchPPORunnerCfg"),
+    # same, 5 balls in a row (the next ball appears after each one)
+    "Isaac-G1-BallTouch5-v0": ("ball_touch_env_cfg:BallTouch5EnvCfg", "BallTouchPPORunnerCfg"),
+    "Isaac-G1-BallTouch5-Play-v0": ("ball_touch_env_cfg:BallTouch5EnvCfg_PLAY", "BallTouchPPORunnerCfg"),
 }
 
 
