@@ -539,3 +539,23 @@ class TableStandDepthCubeBack10Pillar3EnvCfg_PLAY(TableStandDepthCubeBack10Pilla
     def __post_init__(self):
         super().__post_init__()
         _play(self)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# DepthCubeBack10Pillar4 (from scratch): pillar3 learnt to walk sideways (97% far from the table), so its camera
+# missed half of the pillars. Here: heading_track 0.5 -> 2.0 and lateral_walk_far -1 (|sideways speed| when more
+# than 0.6 m from the table edge), so the robot faces where it walks.
+# ---------------------------------------------------------------------------------------------------------------
+@configclass
+class TableStandDepthCubeBack10Pillar4EnvCfg(TableStandDepthCubeBack10Pillar3EnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        self.rewards.heading_track.weight = 2.0
+        self.rewards.lateral_walk_far = RewTerm(func=table_mdp.lateral_walk_far, weight=-1.0, params={"far_dist": 0.6})
+
+
+@configclass
+class TableStandDepthCubeBack10Pillar4EnvCfg_PLAY(TableStandDepthCubeBack10Pillar4EnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        _play(self)

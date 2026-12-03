@@ -130,6 +130,15 @@ _TASKS = {
         "table_stand_depth_env_cfg:TableStandDepthCubeBack10Pillar3EnvCfg_PLAY",
         "TableStandDepthPPORunnerCfg",
     ),
+    # Pillar3 + stronger heading reward + sideways-walking penalty far from the table (from scratch)
+    "Isaac-G1-TableStand-DepthCubeBack10Pillar4-v0": (
+        "table_stand_depth_env_cfg:TableStandDepthCubeBack10Pillar4EnvCfg",
+        "TableStandDepthPPORunnerCfg",
+    ),
+    "Isaac-G1-TableStand-DepthCubeBack10Pillar4-Play-v0": (
+        "table_stand_depth_env_cfg:TableStandDepthCubeBack10Pillar4EnvCfg_PLAY",
+        "TableStandDepthPPORunnerCfg",
+    ),
 }
 
 

@@ -20,6 +20,7 @@ from .rewards import (  # noqa: F401
     heading_error_near,
     joint_deviation_final_window,
     joint_deviation_near,
+    lateral_walk_far,
     path_heading_tracking,
     path_position_progress,
     path_position_tanh,

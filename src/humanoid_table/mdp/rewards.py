@@ -12,6 +12,7 @@ from isaaclab.utils.math import quat_apply, quat_apply_inverse, wrap_to_pi, yaw_
 
 from .goal import goal_errors
 from .path import table_path
+from ..scene_cfg import TABLE_CENTER_XY, TABLE_SIZE
 
 if TYPE_CHECKING:
     from isaaclab.envs import ManagerBasedRLEnv
@@ -382,3 +383,18 @@ def pillar_approach(
         v_toward = (v * to_p).sum(dim=1) / dist.clamp(min=1e-6)
         pen += v_toward.clamp(min=0.0) * (dist - pillar_radius < near_dist)
     return pen
+
+
+def lateral_walk_far(env: ManagerBasedRLEnv, far_dist: float, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")) -> torch.Tensor:
+    """Sideways walking far from the table: |v_y| in the pelvis yaw frame (m/s) when the root is more than
+    ``far_dist`` from the table edge (env frame). Near the table side-stepping along the edge stays free.
+
+    Keeps the head camera pointed where the robot walks, so obstacles on the way are in view.
+    """
+    robot = env.scene[asset_cfg.name]
+    rel = robot.data.root_pos_w.torch[:, :2] - env.scene.env_origins[:, :2]
+    du = ((rel[:, 0] - TABLE_CENTER_XY[0]).abs() - TABLE_SIZE[0] / 2).clamp(min=0.0)
+    dv = ((rel[:, 1] - TABLE_CENTER_XY[1]).abs() - TABLE_SIZE[1] / 2).clamp(min=0.0)
+    far = torch.sqrt(du * du + dv * dv) > far_dist
+    v_b = quat_apply_inverse(yaw_quat(robot.data.root_link_quat_w.torch), robot.data.root_lin_vel_w.torch)
+    return v_b[:, 1].abs() * far
