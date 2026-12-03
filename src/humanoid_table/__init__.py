@@ -145,6 +145,11 @@ _TASKS = {
     # same, 5 balls in a row (the next ball appears after each one)
     "Isaac-G1-BallTouch5-v0": ("ball_touch_env_cfg:BallTouch5EnvCfg", "BallTouchPPORunnerCfg"),
     "Isaac-G1-BallTouch5-Play-v0": ("ball_touch_env_cfg:BallTouch5EnvCfg_PLAY", "BallTouchPPORunnerCfg"),
+    # ball2: no time penalty, dense near / touch rewards, heading 1.0, velocity std 0.5
+    "Isaac-G1-BallTouch2-v0": ("ball_touch_env_cfg:BallTouch2EnvCfg", "BallTouchPPORunnerCfg"),
+    "Isaac-G1-BallTouch2-Play-v0": ("ball_touch_env_cfg:BallTouch2EnvCfg_PLAY", "BallTouchPPORunnerCfg"),
+    "Isaac-G1-BallTouch2x5-v0": ("ball_touch_env_cfg:BallTouch2x5EnvCfg", "BallTouchPPORunnerCfg"),
+    "Isaac-G1-BallTouch2x5-Play-v0": ("ball_touch_env_cfg:BallTouch2x5EnvCfg_PLAY", "BallTouchPPORunnerCfg"),
 }
 
 

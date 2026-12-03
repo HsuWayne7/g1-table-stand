@@ -26,6 +26,7 @@ parser.add_argument("--policy", required=True, help="Exported JIT policy.pt")
 parser.add_argument("--num_envs", type=int, default=200)
 parser.add_argument("--balls", type=int, default=5, choices=[1, 5], help="1 = BallTouch, 5 = BallTouch5")
 parser.add_argument("--seed", type=int, default=0)
+parser.add_argument("--cfg", default=None, help="Env cfg class in ball_touch_env_cfg (default: by --balls, ball1 cfg)")
 AppLauncher.add_app_launcher_args(parser)
 args_cli = parser.parse_args()
 simulation_app = AppLauncher(args_cli).app
@@ -39,7 +40,10 @@ from isaaclab.envs import ManagerBasedRLEnv
 
 from humanoid_table import ball_touch_env_cfg as cfgs
 
-cfg = (cfgs.BallTouch5EnvCfg_PLAY if args_cli.balls == 5 else cfgs.BallTouchEnvCfg_PLAY)()
+if args_cli.cfg:
+    cfg = getattr(cfgs, args_cli.cfg)()
+else:
+    cfg = (cfgs.BallTouch5EnvCfg_PLAY if args_cli.balls == 5 else cfgs.BallTouchEnvCfg_PLAY)()
 cfg.scene.num_envs = args_cli.num_envs
 cfg.seed = args_cli.seed
 env = ManagerBasedRLEnv(cfg)

@@ -405,3 +405,47 @@ class BallTouch5EnvCfg_PLAY(BallTouch5EnvCfg):
     def __post_init__(self):
         super().__post_init__()
         _play(self)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# ball2: ball1 / ball5 finished no ball (2026-12-03). The -1/s time penalty made falling early pay (standing earned
+# ~0), the heading reward (2.0) dominated (turn to the ball and stand), and nothing rewarded the last 0.2-0.4 m.
+# Here: no time penalty, dense "closer is better" rewards like the table task (coarse tanh 1 m + fine 0.1 m),
+# heading 2.0 -> 1.0 (sideways penalty kept), velocity tracking std 0.3 -> 0.5.
+# ---------------------------------------------------------------------------------------------------------------
+def _ball2(cfg):
+    cfg.rewards.time_penalty = None
+    cfg.rewards.ball_near = RewTerm(func=table_mdp.ball_near_tanh, weight=1.0, params={"std": 1.0, "command_name": "ball"})
+    cfg.rewards.ball_touch_fine = RewTerm(
+        func=table_mdp.ball_touch_fine, weight=3.0, params={"std": 0.1, "command_name": "ball"}
+    )
+    cfg.rewards.ball_heading.weight = 1.0
+    cfg.rewards.ball_velocity.params["std"] = 0.5
+
+
+@configclass
+class BallTouch2EnvCfg(BallTouchEnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        _ball2(self)
+
+
+@configclass
+class BallTouch2x5EnvCfg(BallTouch5EnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        _ball2(self)
+
+
+@configclass
+class BallTouch2EnvCfg_PLAY(BallTouch2EnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        _play(self)
+
+
+@configclass
+class BallTouch2x5EnvCfg_PLAY(BallTouch2x5EnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        _play(self)

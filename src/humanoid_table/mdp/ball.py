@@ -298,6 +298,17 @@ def ball_heading_tracking(env: ManagerBasedRLEnv, std: float, command_name: str)
     return torch.exp(-torch.square(err) / std**2)
 
 
+def ball_near_tanh(env: ManagerBasedRLEnv, std: float, command_name: str) -> torch.Tensor:
+    """Coarse approach reward: 1 - tanh(max(gap, 0) / std)."""
+    return 1.0 - torch.tanh(_ball(env, command_name).touch_gap().clamp(min=0.0) / std)
+
+
+def ball_touch_fine(env: ManagerBasedRLEnv, std: float, command_name: str) -> torch.Tensor:
+    """Fine approach reward 1 / (1 + (max(gap, 0) / std)^2): 1 when touching, 0.8 at 0.5*std."""
+    gap = _ball(env, command_name).touch_gap().clamp(min=0.0)
+    return 1.0 / (1.0 + (gap / std) ** 2)
+
+
 def ball_penetration(env: ManagerBasedRLEnv, free_depth: float, command_name: str) -> torch.Tensor:
     """max(0, -gap - free_depth): how far a proxy sphere is inside the ball beyond ``free_depth`` (m)."""
     return (-_ball(env, command_name).touch_gap() - free_depth).clamp(min=0.0)

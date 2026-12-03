@@ -41,6 +41,8 @@ from .ball import (  # noqa: F401
     all_balls_done,
     all_done_time_bonus,
     ball_heading_tracking,
+    ball_near_tanh,
+    ball_touch_fine,
     ball_penetration,
     ball_progress,
     ball_state,
