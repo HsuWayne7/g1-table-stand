@@ -61,6 +61,8 @@ class BallCommand(CommandTerm):
         self.all_done = torch.zeros(n, dtype=torch.bool, device=dev)
         self.ball_start_t = torch.zeros(n, device=dev)  # episode time when the current ball appeared
         self.ball_time_sum = torch.zeros(n, device=dev)  # summed time of the finished balls
+        self.wait_left = torch.zeros(n, device=dev)  # > 0: ball touched and hidden, next ball after the wait
+        self.ball_serial = torch.zeros(n, dtype=torch.long, device=dev)  # +1 every time a ball is placed
         # curriculum-controlled
         self.dist_range = tuple(cfg.dist_range)
         self.half_angle = math.radians(cfg.half_angle_deg)
@@ -96,6 +98,20 @@ class BallCommand(CommandTerm):
 
     def ball_xy_dist(self) -> torch.Tensor:
         return torch.linalg.norm(self.ball_pos_w[:, :2] - self.robot.data.root_pos_w.torch[:, :2], dim=1)
+
+    @property
+    def waiting(self) -> torch.Tensor:
+        """(N,) bool: the last ball was touched and is hidden; the next one appears after ``wait_s``."""
+        return self.wait_left > 0
+
+    def hide_ball(self, env_ids: torch.Tensor):
+        """Move the ball below the ground (the camera sees the ground first); ``ball_pos_w`` keeps the old spot."""
+        n = len(env_ids)
+        pose = torch.zeros(n, 7, device=self.device)
+        pose[:, :3] = self.ball_pos_w[env_ids]
+        pose[:, 2] -= 20.0
+        pose[:, 6] = 1.0
+        self.ball.write_root_pose_to_sim_index(root_pose=pose, env_ids=env_ids)
 
     def episode_time(self) -> torch.Tensor:
         return self._env.episode_length_buf.float() * self._env.step_dt
@@ -137,6 +153,8 @@ class BallCommand(CommandTerm):
         self.ball.write_root_velocity_to_sim_index(root_velocity=torch.zeros(n, 6, device=dev), env_ids=env_ids)
         self.ball_start_t[env_ids] = self.episode_time()[env_ids]
         self.hold_time[env_ids] = 0.0
+        self.wait_left[env_ids] = 0.0
+        self.ball_serial[env_ids] += 1
 
     # ------------------------------------------------------------------ CommandTerm hooks
     def reset(self, env_ids: Sequence[int] | None = None) -> dict[str, float]:
@@ -166,6 +184,17 @@ class BallCommand(CommandTerm):
 
     def _update_command(self):
         self.success_step[:] = False
+        # wait after a touch (wait_s > 0): count down, then the next ball (or all_done after the last one)
+        waiting = self.waiting
+        if waiting.any():
+            self.wait_left[waiting] -= self._env.step_dt
+            end = waiting & (self.wait_left <= 1e-6)
+            if end.any():
+                ids = end.nonzero().flatten()
+                self.wait_left[ids] = 0.0
+                last = self.balls_done[ids] >= self.cfg.num_balls
+                self.all_done[ids[last]] = True
+                self.place_ball(ids[~last])
         gap = self.touch_gap()
         v = self.robot.data.root_lin_vel_w.torch[:, :2].norm(dim=1)
         w = self.robot.data.root_ang_vel_w.torch[:, 2].abs()
@@ -175,18 +204,23 @@ class BallCommand(CommandTerm):
             & (v < self.cfg.still_lin)
             & (w < self.cfg.still_ang)
             & ~self.all_done
+            & ~waiting
         )
         self.hold_time = torch.where(ok, self.hold_time + self._env.step_dt, torch.zeros_like(self.hold_time))
-        fin = self.hold_time >= self.cfg.hold_s
+        fin = ok & (self.hold_time >= self.cfg.hold_s)
         if fin.any():
             ids = fin.nonzero().flatten()
             self.ball_time_sum[ids] += self.episode_time()[ids] - self.ball_start_t[ids]
             self.balls_done[ids] += 1
             self.success_step[ids] = True
             self.hold_time[ids] = 0.0
-            last = self.balls_done[ids] >= self.cfg.num_balls
-            self.all_done[ids[last]] = True
-            self.place_ball(ids[~last])
+            if self.cfg.wait_s > 0:
+                self.wait_left[ids] = self.cfg.wait_s
+                self.hide_ball(ids)
+            else:
+                last = self.balls_done[ids] >= self.cfg.num_balls
+                self.all_done[ids[last]] = True
+                self.place_ball(ids[~last])
 
 
 @configclass
@@ -212,6 +246,9 @@ class BallCommandCfg(CommandTermCfg):
     still_lin: float = 0.15
     still_ang: float = 0.5
     hold_s: float = 0.5
+    """Stand still this long while touching. 0 = the touch itself finishes the ball."""
+    wait_s: float = 0.0
+    """> 0: after a touch the ball is hidden for wait_s seconds, then the next ball appears (or the episode ends)."""
 
 
 def _ball(env: ManagerBasedRLEnv, command_name: str) -> BallCommand:
@@ -226,7 +263,7 @@ def ball_state(env: ManagerBasedRLEnv, command_name: str) -> torch.Tensor:
         [
             t.command,
             t.touch_gap().unsqueeze(1),
-            (t.hold_time / t.cfg.hold_s).unsqueeze(1),
+            (t.wait_left / t.cfg.wait_s if t.cfg.wait_s > 0 else t.hold_time / t.cfg.hold_s).unsqueeze(1),
             (t.balls_done.float() / t.cfg.num_balls).unsqueeze(1),
         ],
         dim=1,
@@ -273,20 +310,20 @@ class ball_progress(ManagerTermBase):
     def __init__(self, cfg: RewardTermCfg, env: ManagerBasedRLEnv):
         super().__init__(cfg, env)
         self._prev = torch.zeros(env.num_envs, device=env.device)
-        self._prev_count = torch.full((env.num_envs,), -1, dtype=torch.long, device=env.device)
+        self._prev_serial = torch.full((env.num_envs,), -1, dtype=torch.long, device=env.device)
 
     def reset(self, env_ids=None):
         if env_ids is None:
             env_ids = slice(None)
-        self._prev_count[env_ids] = -1
+        self._prev_serial[env_ids] = -1
 
     def __call__(self, env: ManagerBasedRLEnv, max_speed: float, command_name: str) -> torch.Tensor:
         t = _ball(env, command_name)
         gap = t.touch_gap().clamp(min=0.0)
-        valid = self._prev_count == t.balls_done
+        valid = (self._prev_serial == t.ball_serial) & ~t.waiting
         speed = ((self._prev - gap) / env.step_dt).clamp(-max_speed, max_speed)
         self._prev = gap.clone()
-        self._prev_count = t.balls_done.clone()
+        self._prev_serial = torch.where(t.waiting, -1, t.ball_serial)
         return torch.where(valid & ~t.all_done, speed, torch.zeros_like(speed))
 
 
@@ -299,14 +336,16 @@ def ball_heading_tracking(env: ManagerBasedRLEnv, std: float, command_name: str)
 
 
 def ball_near_tanh(env: ManagerBasedRLEnv, std: float, command_name: str) -> torch.Tensor:
-    """Coarse approach reward: 1 - tanh(max(gap, 0) / std)."""
-    return 1.0 - torch.tanh(_ball(env, command_name).touch_gap().clamp(min=0.0) / std)
+    """Coarse approach reward: 1 - tanh(max(gap, 0) / std). 0 while waiting for the next ball."""
+    t = _ball(env, command_name)
+    return (1.0 - torch.tanh(t.touch_gap().clamp(min=0.0) / std)) * ~t.waiting
 
 
 def ball_touch_fine(env: ManagerBasedRLEnv, std: float, command_name: str) -> torch.Tensor:
     """Fine approach reward 1 / (1 + (max(gap, 0) / std)^2): 1 when touching, 0.8 at 0.5*std."""
-    gap = _ball(env, command_name).touch_gap().clamp(min=0.0)
-    return 1.0 / (1.0 + (gap / std) ** 2)
+    t = _ball(env, command_name)
+    gap = t.touch_gap().clamp(min=0.0)
+    return 1.0 / (1.0 + (gap / std) ** 2) * ~t.waiting
 
 
 def ball_penetration(env: ManagerBasedRLEnv, free_depth: float, command_name: str) -> torch.Tensor:
@@ -377,13 +416,65 @@ def lateral_walk_far_ball(
     return v_b[:, 1].abs() * (_ball(env, command_name).touch_gap() > far_gap)
 
 
+# ====================================================================== ball3: touch = done, stop during the wait
+def wait_stand_still(
+    env: ManagerBasedRLEnv, std: float, command_name: str, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")
+) -> torch.Tensor:
+    """exp(-(|v_xy|^2 + yaw_rate^2) / std^2) while waiting for the next ball (after a touch), else 0."""
+    robot = env.scene[asset_cfg.name]
+    lin = torch.sum(robot.data.root_lin_vel_b.torch[:, :2] ** 2, dim=1)
+    ang = robot.data.root_ang_vel_b.torch[:, 2] ** 2
+    return torch.exp(-(lin + ang) / std**2) * _ball(env, command_name).waiting
+
+
+def feet_air_time_seek(
+    env: ManagerBasedRLEnv, threshold: float, command_name: str, sensor_cfg: SceneEntityCfg
+) -> torch.Tensor:
+    """Official biped air-time reward while a ball is to be found (not during the wait). No distance gate."""
+    sensor = env.scene.sensors[sensor_cfg.name]
+    air_time = sensor.data.current_air_time.torch[:, sensor_cfg.body_ids]
+    contact_time = sensor.data.current_contact_time.torch[:, sensor_cfg.body_ids]
+    in_contact = contact_time > 0.0
+    in_mode_time = torch.where(in_contact, contact_time, air_time)
+    single_stance = torch.sum(in_contact.int(), dim=1) == 1
+    reward = torch.min(torch.where(single_stance.unsqueeze(-1), in_mode_time, 0.0), dim=1)[0]
+    return torch.clamp(reward, max=threshold) * ~_ball(env, command_name).waiting
+
+
+class feet_offset_ema(ManagerTermBase):
+    """Anti-lunge: |EMA of (x_left - x_right)| in the pelvis yaw frame (m), EMA time constant ``tau`` s.
+
+    Alternating steps average out to ~0; one foot always ahead (lunge / shuffle) gives a large value.
+    ``asset_cfg.body_names``: left foot first, then right foot.
+    """
+
+    def __init__(self, cfg: RewardTermCfg, env: ManagerBasedRLEnv):
+        super().__init__(cfg, env)
+        self._ema = torch.zeros(env.num_envs, device=env.device)
+
+    def reset(self, env_ids=None):
+        if env_ids is None:
+            env_ids = slice(None)
+        self._ema[env_ids] = 0.0
+
+    def __call__(self, env: ManagerBasedRLEnv, tau: float, asset_cfg: SceneEntityCfg) -> torch.Tensor:
+        robot = env.scene[asset_cfg.name]
+        p = robot.data.body_link_pos_w.torch[:, asset_cfg.body_ids] - robot.data.root_pos_w.torch[:, None, :]
+        q = yaw_quat(robot.data.root_link_quat_w.torch)
+        dx = quat_apply_inverse(q, p[:, 0])[:, 0] - quat_apply_inverse(q, p[:, 1])[:, 0]
+        a = min(env.step_dt / tau, 1.0)
+        self._ema = (1.0 - a) * self._ema + a * dx
+        return self._ema.abs()
+
+
 # ====================================================================== curriculum
 class BallCurriculum(ManagerTermBase):
     """Widen the ball spawn area in levels when enough balls are finished.
 
     ``levels``: list of (max distance (m), half angle (deg)); the min distance stays at the cfg value. Every
     ``num_envs`` finished episodes the finished-ball fraction (balls_done / num_balls, averaged) is checked; above
-    ``promote_rate`` the next level is used. Runs before the resets, so the ball state is the end-of-episode state.
+    ``promote_rate`` the next level is used. ``target_balls`` (optional) replaces num_balls in that fraction
+    (for endless-ball training). Runs before the resets, so the ball state is the end-of-episode state.
     """
 
     def __init__(self, cfg: CurriculumTermCfg, env: ManagerBasedRLEnv):
@@ -400,14 +491,21 @@ class BallCurriculum(ManagerTermBase):
         t.half_angle = math.radians(a)
 
     def __call__(
-        self, env: ManagerBasedRLEnv, env_ids: torch.Tensor, command_name: str, levels: list, promote_rate: float
+        self,
+        env: ManagerBasedRLEnv,
+        env_ids: torch.Tensor,
+        command_name: str,
+        levels: list,
+        promote_rate: float,
+        target_balls: int | None = None,
     ) -> dict[str, float]:
         t = _ball(env, command_name)
         if not self._applied:
             self._apply(t, levels)
             self._applied = True
         if len(env_ids) > 0:
-            self._sum += (t.balls_done[env_ids].float() / t.cfg.num_balls).sum().item()
+            target = target_balls or t.cfg.num_balls
+            self._sum += (t.balls_done[env_ids].float() / target).clamp(max=1.0).sum().item()
             self._count += len(env_ids)
         if self._count >= env.num_envs:
             self._last = self._sum / self._count

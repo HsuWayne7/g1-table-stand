@@ -449,3 +449,74 @@ class BallTouch2x5EnvCfg_PLAY(BallTouch2x5EnvCfg):
     def __post_init__(self):
         super().__post_init__()
         _play(self)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# ball3: ball2 also finished no ball: every episode stopped 0.15-0.18 m from the ball, because feet_stance (on only
+# within 0.15 m) was a wall, and the gait was a lunge (left foot ~43 cm ahead). New, simpler rules (user, 2026-12-03):
+#   * touching the ball (any proxy within 5 cm of its surface) finishes it at once, no standing still required
+#   * the ball then disappears for 1 s (the robot should stop: reward for standing still), then the next ball appears
+#   * training: endless balls in a 20 s episode (more balls = more reward = faster); play / eval: 5 balls, 45 s
+# Rewards rebuilt from the minimum; nothing is gated by distance to the ball (no walls).
+# ---------------------------------------------------------------------------------------------------------------
+@configclass
+class Ball3RewardsCfg(RewardsCfg):
+    # -- removed (distance-gated walls, time penalty, heading, velocity profile)
+    all_done_bonus = None
+    time_penalty = None
+    ball_velocity = None
+    ball_heading = None
+    penetration = None
+    stand_still = None
+    feet_stance = None
+    joint_deviation_stand = None
+    # -- task
+    ball_success = RewTerm(func=table_mdp.ball_success, weight=1500.0, params={"command_name": "ball"})  # +30 / ball
+    ball_near = RewTerm(func=table_mdp.ball_near_tanh, weight=1.0, params={"std": 1.0, "command_name": "ball"})
+    ball_touch_fine = RewTerm(func=table_mdp.ball_touch_fine, weight=2.0, params={"std": 0.1, "command_name": "ball"})
+    wait_still = RewTerm(func=table_mdp.wait_stand_still, weight=3.0, params={"std": 0.3, "command_name": "ball"})
+    # -- gait (feet_slide, feet_yaw_align, hip / sagittal deviation, base height, regularization: as RewardsCfg)
+    feet_air_time = RewTerm(
+        func=table_mdp.feet_air_time_seek,
+        weight=2.0,
+        params={"threshold": 0.4, "command_name": "ball", "sensor_cfg": SceneEntityCfg("contact_forces", body_names=FEET)},
+    )
+    feet_offset = RewTerm(func=table_mdp.feet_offset_ema, weight=-3.0, params={"tau": 1.0, "asset_cfg": _FEET_LR})
+    lateral_walk = RewTerm(func=table_mdp.lateral_walk_far_ball, weight=-0.5, params={"far_gap": -1.0, "command_name": "ball"})
+    # kept from RewardsCfg unchanged: fall_penalty -200, ball_progress 2.0
+
+
+def _ball3_cmd(cfg, num_balls: int):
+    b = cfg.commands.ball
+    b.num_balls = num_balls
+    b.touch_margin = 0.05
+    b.max_penetration = 1.0  # any overlap counts
+    b.hold_s = 0.0  # the touch itself finishes the ball
+    b.still_lin = 1.0e3
+    b.still_ang = 1.0e3
+    b.wait_s = 1.0
+
+
+@configclass
+class BallTouch3EnvCfg(BallTouchEnvCfg):
+    """Training: endless balls in 20 s; each touch -> 1 s wait (ball hidden) -> next ball."""
+
+    rewards: Ball3RewardsCfg = Ball3RewardsCfg()
+
+    def __post_init__(self):
+        super().__post_init__()
+        self.episode_length_s = 20.0
+        _ball3_cmd(self, num_balls=1000)
+        self.curriculum.ball_area.params["target_balls"] = 3
+        self.curriculum.ball_area.params["promote_rate"] = 0.7
+
+
+@configclass
+class BallTouch3EnvCfg_PLAY(BallTouch3EnvCfg):
+    """Play / eval: 5 balls in a row (episode ends 1 s after the 5th touch), at most 45 s, full area."""
+
+    def __post_init__(self):
+        super().__post_init__()
+        self.episode_length_s = EPISODE_S_5
+        _ball3_cmd(self, num_balls=5)
+        _play(self)
