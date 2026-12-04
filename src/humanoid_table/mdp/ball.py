@@ -61,6 +61,7 @@ class BallCommand(CommandTerm):
         self.all_done = torch.zeros(n, dtype=torch.bool, device=dev)
         self.ball_start_t = torch.zeros(n, device=dev)  # episode time when the current ball appeared
         self.ball_time_sum = torch.zeros(n, device=dev)  # summed time of the finished balls
+        self.wait_end_step = torch.zeros(n, dtype=torch.bool, device=dev)  # the 1 s wait ended (still alive)
         self.wait_left = torch.zeros(n, device=dev)  # > 0: ball touched and hidden, next ball after the wait
         self.ball_serial = torch.zeros(n, dtype=torch.long, device=dev)  # +1 every time a ball is placed
         # curriculum-controlled
@@ -184,6 +185,7 @@ class BallCommand(CommandTerm):
 
     def _update_command(self):
         self.success_step[:] = False
+        self.wait_end_step[:] = False
         # wait after a touch (wait_s > 0): count down, then the next ball (or all_done after the last one)
         waiting = self.waiting
         if waiting.any():
@@ -192,6 +194,7 @@ class BallCommand(CommandTerm):
             if end.any():
                 ids = end.nonzero().flatten()
                 self.wait_left[ids] = 0.0
+                self.wait_end_step[ids] = True
                 last = self.balls_done[ids] >= self.cfg.num_balls
                 self.all_done[ids[last]] = True
                 self.place_ball(ids[~last])
@@ -279,6 +282,11 @@ def all_balls_done(env: ManagerBasedRLEnv, command_name: str) -> torch.Tensor:
 def ball_success(env: ManagerBasedRLEnv, command_name: str) -> torch.Tensor:
     """1 on the step after a ball was finished."""
     return _ball(env, command_name).success_step.float()
+
+
+def ball_success_after_wait(env: ManagerBasedRLEnv, command_name: str) -> torch.Tensor:
+    """1 on the step after the wait that follows a touch ended (the robot did not fall during the wait)."""
+    return _ball(env, command_name).wait_end_step.float()
 
 
 def all_done_time_bonus(env: ManagerBasedRLEnv, command_name: str) -> torch.Tensor:

@@ -520,3 +520,29 @@ class BallTouch3EnvCfg_PLAY(BallTouch3EnvCfg):
         self.episode_length_s = EPISODE_S_5
         _ball3_cmd(self, num_balls=5)
         _play(self)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# ball4: ball3 learned to dive at the ball: +30 at the touch, while falling cost only 200 * 0.02 = 4 (falls 99.8 %
+# at it 3000, wait_still always 0). Now the +30 is paid when the 1 s wait after the touch ends and the robot is
+# still standing (a fall ends the episode first), and a fall costs 2000 * 0.02 = 40 (more than one ball).
+# ---------------------------------------------------------------------------------------------------------------
+@configclass
+class BallTouch4EnvCfg(BallTouch3EnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        _ball4(self)
+
+
+def _ball4(cfg):
+    cfg.rewards.ball_success = RewTerm(
+        func=table_mdp.ball_success_after_wait, weight=1500.0, params={"command_name": "ball"}
+    )  # +30 / ball, after the wait
+    cfg.rewards.fall_penalty.weight = -2000.0  # -40
+
+
+@configclass
+class BallTouch4EnvCfg_PLAY(BallTouch3EnvCfg_PLAY):
+    def __post_init__(self):
+        super().__post_init__()
+        _ball4(self)
