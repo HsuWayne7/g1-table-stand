@@ -67,6 +67,7 @@ class BallCommand(CommandTerm):
         self.wait_score_n = torch.zeros(n, device=dev)
         self.wait_score = torch.zeros(n, device=dev)  # mean stillness (0..1) of the wait that just ended  # > 0: ball touched and hidden, next ball after the wait
         self.ball_serial = torch.zeros(n, dtype=torch.long, device=dev)  # +1 every time a ball is placed
+        self.gait_phase = torch.zeros(n, device=dev)  # gait clock 0..1 (gait_period > 0); held at 0 while waiting
         # curriculum-controlled
         self.dist_range = tuple(cfg.dist_range)
         self.half_angle = math.radians(cfg.half_angle_deg)
@@ -196,6 +197,7 @@ class BallCommand(CommandTerm):
         if self._feet_sensor is not None:
             for buf in (self._g_moving, self._g_left, self._g_right, self._g_flight, self._g_wait_steps, self._g_wait_speed):
                 buf[env_ids] = 0.0
+        self.gait_phase[env_ids] = 0.0
         self.place_ball(env_ids)
         self.ball_start_t[env_ids] = 0.0
 
@@ -285,6 +287,20 @@ class BallCommand(CommandTerm):
                 last = self.balls_done[ids] >= self.cfg.num_balls
                 self.all_done[ids[last]] = True
                 self.place_ball(ids[~last])
+        # gait clock: runs while a ball is to be found, held at 0 during the wait (restarts at 0 with the next ball)
+        if self.cfg.gait_period > 0:
+            stop = self.waiting | self.all_done
+            self.gait_phase = torch.where(
+                stop, torch.zeros_like(self.gait_phase), (self.gait_phase + self._env.step_dt / self.cfg.gait_period) % 1.0
+            )
+
+    def gait_clock_active(self) -> torch.Tensor:
+        return ~(self.waiting | self.all_done) if self.cfg.gait_period > 0 else torch.zeros_like(self.all_done)
+
+    def gait_stance(self) -> torch.Tensor:
+        """(N, 2) bool: left / right foot should be on the ground now (right foot half a period behind)."""
+        legs = torch.stack([self.gait_phase, (self.gait_phase + 0.5) % 1.0], dim=1)
+        return legs < self.cfg.gait_stance_frac
 
 
 @configclass
@@ -326,6 +342,10 @@ class BallCommandCfg(CommandTermCfg):
     """Log per-episode foot contact / flight fractions while moving and the mean speed while waiting."""
     contact_sensor_name: str = "contact_forces"
     feet_body_names: tuple[str, str] = ("left_ankle_roll_link", "right_ankle_roll_link")
+    gait_period: float = 0.0
+    """> 0 (s): gait clock period (left + right step); the clock stops during the wait. 0 = no clock."""
+    gait_stance_frac: float = 0.55
+    """Fraction of the period each foot should be on the ground (> 0.5: short double support, no flight)."""
 
 
 def _ball(env: ManagerBasedRLEnv, command_name: str) -> BallCommand:
@@ -588,6 +608,33 @@ def feet_too_close(env: ManagerBasedRLEnv, min_width: float, asset_cfg: SceneEnt
     q = yaw_quat(robot.data.root_link_quat_w.torch)
     width = quat_apply_inverse(q, p[:, 0])[:, 1] - quat_apply_inverse(q, p[:, 1])[:, 1]
     return (min_width - width).clamp(min=0.0)
+
+
+# ====================================================================== ball7: gait clock (as Unitree's G1 legged_gym)
+def gait_clock(env: ManagerBasedRLEnv, command_name: str) -> torch.Tensor:
+    """Policy input (N, 2): sin / cos of 2 pi * gait phase while the clock runs; (0, 0) during the wait (= stand)."""
+    t = _ball(env, command_name)
+    a = 2.0 * math.pi * t.gait_phase
+    return torch.stack([torch.sin(a), torch.cos(a)], dim=1) * t.gait_clock_active().unsqueeze(1)
+
+
+def gait_phase_contact(env: ManagerBasedRLEnv, command_name: str, sensor_cfg: SceneEntityCfg) -> torch.Tensor:
+    """Number of feet (0..2) whose contact matches the clock (on the ground in stance, in the air in swing);
+    0 while the clock is stopped. ``sensor_cfg.body_names``: left foot first."""
+    t = _ball(env, command_name)
+    contact = env.scene.sensors[sensor_cfg.name].data.current_contact_time.torch[:, sensor_cfg.body_ids] > 0.0
+    match = (contact == t.gait_stance()).float().sum(dim=1)
+    return match * t.gait_clock_active()
+
+
+def gait_swing_height(
+    env: ManagerBasedRLEnv, height: float, command_name: str, sensor_cfg: SceneEntityCfg, asset_cfg: SceneEntityCfg
+) -> torch.Tensor:
+    """Sum over feet in the air of (foot z - height)^2 (m^2) while the clock runs: lift the swing foot, no drag."""
+    t = _ball(env, command_name)
+    contact = env.scene.sensors[sensor_cfg.name].data.current_contact_time.torch[:, sensor_cfg.body_ids] > 0.0
+    z = env.scene[asset_cfg.name].data.body_link_pos_w.torch[:, asset_cfg.body_ids, 2]
+    return (((z - height) ** 2) * ~contact).sum(dim=1) * t.gait_clock_active()
 
 
 # ====================================================================== curriculum

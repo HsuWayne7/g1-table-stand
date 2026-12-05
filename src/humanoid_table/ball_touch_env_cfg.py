@@ -621,3 +621,48 @@ class BallTouchV6EnvCfg_PLAY(BallTouchV5EnvCfg_PLAY):
     def __post_init__(self):
         super().__post_init__()
         _ball6(self)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# ball7 (V7, from scratch): ball6 stopped at it 3024: walking now, but the left foot stayed on the ground 99 % while
+# moving and only the right foot stepped (feet_air_time and foot_air_too_long both allow a planted foot). User chose
+# a gait clock, as Unitree's G1 legged_gym:
+#   * clock period 0.8 s; left foot should be on the ground in phase [0, 0.55), right foot half a period later
+#   * policy and critic see sin / cos of the phase; (0, 0) during the 1 s wait (clock stopped = stand), restarts at 0
+#   * reward: number of feet matching the clock (0..2) x 2.0 while the clock runs (synthetic: perfect 2.0, left
+#     foot planted 1.55, both planted 1.1, right hop 1.45 per s before the weight); swing foot 8 cm high, -20
+#   * feet_air_time removed (the term every gait loophole so far came through); everything else as ball6
+# ---------------------------------------------------------------------------------------------------------------
+GAIT_SWING_Z = 0.13  # ankle_roll_link z when standing is ~0.048 m: 0.13 = foot lifted ~8 cm
+
+
+def _ball7(cfg):
+    cfg.commands.ball.gait_period = 0.8
+    cfg.commands.ball.gait_stance_frac = 0.55
+    clock = ObsTerm(func=table_mdp.gait_clock, params={"command_name": "ball"})
+    cfg.observations.policy.gait_clock = clock
+    cfg.observations.critic.gait_clock = clock
+    r = cfg.rewards
+    r.feet_air_time = None
+    r.gait_contact = RewTerm(
+        func=table_mdp.gait_phase_contact, weight=2.0, params={"command_name": "ball", "sensor_cfg": _FEET_SENSOR}
+    )
+    r.swing_height = RewTerm(
+        func=table_mdp.gait_swing_height,
+        weight=-20.0,
+        params={"height": GAIT_SWING_Z, "command_name": "ball", "sensor_cfg": _FEET_SENSOR, "asset_cfg": _FEET_LR},
+    )
+
+
+@configclass
+class BallTouchV7EnvCfg(BallTouchV6EnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        _ball7(self)
+
+
+@configclass
+class BallTouchV7EnvCfg_PLAY(BallTouchV6EnvCfg_PLAY):
+    def __post_init__(self):
+        super().__post_init__()
+        _ball7(self)
