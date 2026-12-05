@@ -62,7 +62,10 @@ class BallCommand(CommandTerm):
         self.ball_start_t = torch.zeros(n, device=dev)  # episode time when the current ball appeared
         self.ball_time_sum = torch.zeros(n, device=dev)  # summed time of the finished balls
         self.wait_end_step = torch.zeros(n, dtype=torch.bool, device=dev)  # the 1 s wait ended (still alive)
-        self.wait_left = torch.zeros(n, device=dev)  # > 0: ball touched and hidden, next ball after the wait
+        self.wait_left = torch.zeros(n, device=dev)
+        self.wait_score_sum = torch.zeros(n, device=dev)  # graded wait: summed stillness during the wait
+        self.wait_score_n = torch.zeros(n, device=dev)
+        self.wait_score = torch.zeros(n, device=dev)  # mean stillness (0..1) of the wait that just ended  # > 0: ball touched and hidden, next ball after the wait
         self.ball_serial = torch.zeros(n, dtype=torch.long, device=dev)  # +1 every time a ball is placed
         # curriculum-controlled
         self.dist_range = tuple(cfg.dist_range)
@@ -235,11 +238,18 @@ class BallCommand(CommandTerm):
                 )
             else:
                 self.wait_left[waiting] -= self._env.step_dt
+            if self.cfg.wait_score_std > 0:
+                still = torch.exp(-(v / self.cfg.wait_score_std) ** 2 - (w / self.cfg.wait_score_std_ang) ** 2)
+                self.wait_score_sum += still * waiting
+                self.wait_score_n += waiting.float()
             end = waiting & (self.wait_left <= 1e-6)
             if end.any():
                 ids = end.nonzero().flatten()
                 self.wait_left[ids] = 0.0
                 self.wait_end_step[ids] = True
+                self.wait_score[ids] = self.wait_score_sum[ids] / self.wait_score_n[ids].clamp(min=1.0)
+                self.wait_score_sum[ids] = 0.0
+                self.wait_score_n[ids] = 0.0
                 last = self.balls_done[ids] >= self.cfg.num_balls
                 self.all_done[ids[last]] = True
                 self.place_ball(ids[~last])
@@ -268,6 +278,8 @@ class BallCommand(CommandTerm):
             self.hold_time[ids] = 0.0
             if self.cfg.wait_s > 0:
                 self.wait_left[ids] = self.cfg.wait_s
+                self.wait_score_sum[ids] = 0.0
+                self.wait_score_n[ids] = 0.0
                 self.hide_ball(ids)
             else:
                 last = self.balls_done[ids] >= self.cfg.num_balls
@@ -305,6 +317,9 @@ class BallCommandCfg(CommandTermCfg):
     """True: the wait only counts down while standing still (wait_still_lin / wait_still_ang); motion restarts it."""
     wait_still_lin: float = 0.3
     wait_still_ang: float = 0.5
+    wait_score_std: float = 0.0
+    """> 0: during the wait, stillness exp(-(v/std)^2 - (yaw_rate/std_ang)^2) is averaged into ``wait_score``."""
+    wait_score_std_ang: float = 1.0
     max_tilt: float = 0.0
     """> 0 (rad): a touch only counts while the pelvis tilt is below this."""
     gait_metrics: bool = False
@@ -346,6 +361,12 @@ def ball_success(env: ManagerBasedRLEnv, command_name: str) -> torch.Tensor:
 def ball_success_after_wait(env: ManagerBasedRLEnv, command_name: str) -> torch.Tensor:
     """1 on the step after the wait that follows a touch ended (the robot did not fall during the wait)."""
     return _ball(env, command_name).wait_end_step.float()
+
+
+def ball_success_graded(env: ManagerBasedRLEnv, command_name: str) -> torch.Tensor:
+    """On the step after the wait ended: the mean stillness (0..1) during that wait. Less motion = more."""
+    t = _ball(env, command_name)
+    return t.wait_end_step.float() * t.wait_score
 
 
 def all_done_time_bonus(env: ManagerBasedRLEnv, command_name: str) -> torch.Tensor:
@@ -495,9 +516,10 @@ def wait_stand_still(
 
 
 def feet_air_time_seek(
-    env: ManagerBasedRLEnv, threshold: float, command_name: str, sensor_cfg: SceneEntityCfg
+    env: ManagerBasedRLEnv, threshold: float, command_name: str, sensor_cfg: SceneEntityCfg, min_speed: float = 0.0
 ) -> torch.Tensor:
-    """Official biped air-time reward while a ball is to be found (not during the wait). No distance gate."""
+    """Official biped air-time reward while a ball is to be found (not during the wait). No distance gate.
+    ``min_speed`` > 0: only while the base moves faster than this (no reward for marching in place)."""
     sensor = env.scene.sensors[sensor_cfg.name]
     air_time = sensor.data.current_air_time.torch[:, sensor_cfg.body_ids]
     contact_time = sensor.data.current_contact_time.torch[:, sensor_cfg.body_ids]
@@ -505,7 +527,11 @@ def feet_air_time_seek(
     in_mode_time = torch.where(in_contact, contact_time, air_time)
     single_stance = torch.sum(in_contact.int(), dim=1) == 1
     reward = torch.min(torch.where(single_stance.unsqueeze(-1), in_mode_time, 0.0), dim=1)[0]
-    return torch.clamp(reward, max=threshold) * ~_ball(env, command_name).waiting
+    reward = torch.clamp(reward, max=threshold) * ~_ball(env, command_name).waiting
+    if min_speed > 0:
+        t = _ball(env, command_name)
+        reward = reward * (t.robot.data.root_lin_vel_w.torch[:, :2].norm(dim=1) > min_speed)
+    return reward
 
 
 class feet_offset_ema(ManagerTermBase):

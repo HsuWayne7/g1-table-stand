@@ -590,3 +590,34 @@ class BallTouchV5EnvCfg_PLAY(BallTouch4EnvCfg_PLAY):
     def __post_init__(self):
         super().__post_init__()
         _ball5(self)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# ball6 (V6, from scratch): ball5 stopped at it 3021 with 0 balls, marching in place ~1.2 m from the ball
+# (feet_air_time paid also without moving). User: "the less it moves after the touch, the more points".
+#   * after a touch: fixed 1 s wait (no restart), then the next ball; paid 30 x mean stillness during the wait,
+#     stillness = exp(-(v/0.3)^2 - (yaw_rate/1.0)^2): 0.1 m/s -> 0.9, 0.3 m/s -> 0.37, 1 m/s -> 0
+#   * feet_air_time only while the base moves faster than 0.2 m/s
+#   * everything else as ball5
+# ---------------------------------------------------------------------------------------------------------------
+def _ball6(cfg):
+    b = cfg.commands.ball
+    b.wait_still_required = False
+    b.wait_score_std = 0.3
+    b.wait_score_std_ang = 1.0
+    cfg.rewards.ball_success = RewTerm(func=table_mdp.ball_success_graded, weight=1500.0, params={"command_name": "ball"})
+    cfg.rewards.feet_air_time.params["min_speed"] = 0.2
+
+
+@configclass
+class BallTouchV6EnvCfg(BallTouchV5EnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        _ball6(self)
+
+
+@configclass
+class BallTouchV6EnvCfg_PLAY(BallTouchV5EnvCfg_PLAY):
+    def __post_init__(self):
+        super().__post_init__()
+        _ball6(self)
