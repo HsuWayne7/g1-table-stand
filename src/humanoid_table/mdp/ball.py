@@ -75,6 +75,19 @@ class BallCommand(CommandTerm):
         self._proxy_off = torch.tensor([p[1] for p in TOUCH_PROXIES], device=dev)
         self._proxy_r = torch.tensor([p[2] for p in TOUCH_PROXIES], device=dev)
         self.metrics["touch_gap"] = torch.zeros(n, device=dev)
+        # gait / stop statistics per episode (logged as Metrics/ball/*; no effect on training)
+        self._feet_sensor = None
+        if cfg.gait_metrics:
+            self._feet_sensor = env.scene.sensors[cfg.contact_sensor_name]
+            self._feet_ids, _ = self._feet_sensor.find_bodies(list(cfg.feet_body_names), preserve_order=True)
+            self._g_moving = torch.zeros(n, device=dev)
+            self._g_left = torch.zeros(n, device=dev)
+            self._g_right = torch.zeros(n, device=dev)
+            self._g_flight = torch.zeros(n, device=dev)
+            self._g_wait_steps = torch.zeros(n, device=dev)
+            self._g_wait_speed = torch.zeros(n, device=dev)
+            for k in ("left_contact", "right_contact", "flight", "wait_speed"):
+                self.metrics[k] = torch.zeros(n, device=dev)
 
     def __str__(self) -> str:
         return f"BallCommand: {self.cfg.num_balls} balls, r {self.cfg.ball_radius} m"
@@ -177,19 +190,51 @@ class BallCommand(CommandTerm):
         self.success_step[env_ids] = False
         self.all_done[env_ids] = False
         self.ball_time_sum[env_ids] = 0.0
+        if self._feet_sensor is not None:
+            for buf in (self._g_moving, self._g_left, self._g_right, self._g_flight, self._g_wait_steps, self._g_wait_speed):
+                buf[env_ids] = 0.0
         self.place_ball(env_ids)
         self.ball_start_t[env_ids] = 0.0
 
     def _update_metrics(self):
         self.metrics["touch_gap"] = self.touch_gap()
+        if self._feet_sensor is None:
+            return
+        contact = self._feet_sensor.data.current_contact_time.torch[:, self._feet_ids] > 0.0
+        speed = self.robot.data.root_lin_vel_w.torch[:, :2].norm(dim=1)
+        moving = (speed > 0.3) & ~self.waiting
+        mf = moving.float()
+        self._g_moving += mf
+        self._g_left += mf * contact[:, 0]
+        self._g_right += mf * contact[:, 1]
+        self._g_flight += mf * (~contact[:, 0] & ~contact[:, 1])
+        wf = self.waiting.float()
+        self._g_wait_steps += wf
+        self._g_wait_speed += wf * speed
+        m = self._g_moving.clamp(min=1.0)
+        self.metrics["left_contact"] = self._g_left / m
+        self.metrics["right_contact"] = self._g_right / m
+        self.metrics["flight"] = self._g_flight / m
+        self.metrics["wait_speed"] = self._g_wait_speed / self._g_wait_steps.clamp(min=1.0)
 
     def _update_command(self):
         self.success_step[:] = False
         self.wait_end_step[:] = False
         # wait after a touch (wait_s > 0): count down, then the next ball (or all_done after the last one)
         waiting = self.waiting
+        v = self.robot.data.root_lin_vel_w.torch[:, :2].norm(dim=1)
+        w = self.robot.data.root_ang_vel_w.torch[:, 2].abs()
         if waiting.any():
-            self.wait_left[waiting] -= self._env.step_dt
+            if self.cfg.wait_still_required:
+                # the wait counts down only while standing still; any motion restarts it
+                still = (v < self.cfg.wait_still_lin) & (w < self.cfg.wait_still_ang)
+                self.wait_left = torch.where(
+                    waiting & still,
+                    self.wait_left - self._env.step_dt,
+                    torch.where(waiting, torch.full_like(self.wait_left, self.cfg.wait_s), self.wait_left),
+                )
+            else:
+                self.wait_left[waiting] -= self._env.step_dt
             end = waiting & (self.wait_left <= 1e-6)
             if end.any():
                 ids = end.nonzero().flatten()
@@ -199,9 +244,13 @@ class BallCommand(CommandTerm):
                 self.all_done[ids[last]] = True
                 self.place_ball(ids[~last])
         gap = self.touch_gap()
-        v = self.robot.data.root_lin_vel_w.torch[:, :2].norm(dim=1)
-        w = self.robot.data.root_ang_vel_w.torch[:, 2].abs()
+        if self.cfg.max_tilt > 0:
+            upright = self.robot.data.projected_gravity_b.torch[:, :2].norm(dim=1) < math.sin(self.cfg.max_tilt)
+        else:
+            upright = torch.ones_like(waiting)
         ok = (
+            upright
+            &
             (gap < self.cfg.touch_margin)
             & (gap > -self.cfg.max_penetration)
             & (v < self.cfg.still_lin)
@@ -252,6 +301,16 @@ class BallCommandCfg(CommandTermCfg):
     """Stand still this long while touching. 0 = the touch itself finishes the ball."""
     wait_s: float = 0.0
     """> 0: after a touch the ball is hidden for wait_s seconds, then the next ball appears (or the episode ends)."""
+    wait_still_required: bool = False
+    """True: the wait only counts down while standing still (wait_still_lin / wait_still_ang); motion restarts it."""
+    wait_still_lin: float = 0.3
+    wait_still_ang: float = 0.5
+    max_tilt: float = 0.0
+    """> 0 (rad): a touch only counts while the pelvis tilt is below this."""
+    gait_metrics: bool = False
+    """Log per-episode foot contact / flight fractions while moving and the mean speed while waiting."""
+    contact_sensor_name: str = "contact_forces"
+    feet_body_names: tuple[str, str] = ("left_ankle_roll_link", "right_ankle_roll_link")
 
 
 def _ball(env: ManagerBasedRLEnv, command_name: str) -> BallCommand:
@@ -473,6 +532,36 @@ class feet_offset_ema(ManagerTermBase):
         a = min(env.step_dt / tau, 1.0)
         self._ema = (1.0 - a) * self._ema + a * dx
         return self._ema.abs()
+
+
+# ====================================================================== ball5: gait loophole penalties
+def foot_air_too_long(env: ManagerBasedRLEnv, max_air: float, cap: float, sensor_cfg: SceneEntityCfg) -> torch.Tensor:
+    """Sum over feet of clamp(air_time - max_air, 0, cap) (s): every foot must land regularly (no one-leg hop)."""
+    air = env.scene.sensors[sensor_cfg.name].data.current_air_time.torch[:, sensor_cfg.body_ids]
+    return (air - max_air).clamp(min=0.0, max=cap).sum(dim=1)
+
+
+def flight_phase(env: ManagerBasedRLEnv, sensor_cfg: SceneEntityCfg) -> torch.Tensor:
+    """1 when no foot touches the ground (jumping / running)."""
+    contact = env.scene.sensors[sensor_cfg.name].data.current_contact_time.torch[:, sensor_cfg.body_ids] > 0.0
+    return (~contact.any(dim=1)).float()
+
+
+def speed_over_limit(
+    env: ManagerBasedRLEnv, limit: float, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")
+) -> torch.Tensor:
+    """max(0, |v_xy| - limit) (m/s)."""
+    v = env.scene[asset_cfg.name].data.root_lin_vel_w.torch[:, :2].norm(dim=1)
+    return (v - limit).clamp(min=0.0)
+
+
+def feet_too_close(env: ManagerBasedRLEnv, min_width: float, asset_cfg: SceneEntityCfg) -> torch.Tensor:
+    """max(0, min_width - lateral foot distance) (m, pelvis yaw frame; left foot first): no crossing feet."""
+    robot = env.scene[asset_cfg.name]
+    p = robot.data.body_link_pos_w.torch[:, asset_cfg.body_ids] - robot.data.root_pos_w.torch[:, None, :]
+    q = yaw_quat(robot.data.root_link_quat_w.torch)
+    width = quat_apply_inverse(q, p[:, 0])[:, 1] - quat_apply_inverse(q, p[:, 1])[:, 1]
+    return (min_width - width).clamp(min=0.0)
 
 
 # ====================================================================== curriculum

@@ -5,8 +5,11 @@ Prints:
   * finished balls per episode, rate of episodes with all balls, falls, time-outs
   * time per ball (appear -> finished), split into
       search : appear -> first step the ball is in the camera's horizontal FOV (+-43.5 deg) and < 6 m
-      walk   : first in view -> first touch (gap < 3 cm)
-      settle : first touch -> finished (stand still 0.5 s)
+      walk   : first in view -> touch (wait versions: the touch counted by the task; else first gap < 3 cm)
+      settle : touch -> finished (stand still 0.5 s, or the wait after the touch)
+    "appear" is when the ball is placed (ball_serial changes), so the hidden-ball wait is not in "search".
+  * gait while moving (> 0.3 m/s, not waiting): left / right foot contact and flight (both feet in the air) %
+  * speed while waiting after a touch
   * ball direction at spawn (front +-45 / side / back) vs time per ball
   * walking: mean / max forward speed while walking (> 0.2 m/s), sideways fraction (|v_y| > |v_x|),
     foot landing lead (landing foot ahead of the other, cm; both feet should be similar)
@@ -89,6 +92,10 @@ land_lead = {0: [], 1: []}
 stand_dx, stand_w = [], []
 prev_count = ball.balls_done.clone()
 nb = cfg.commands.ball.num_balls
+use_wait = cfg.commands.ball.wait_s > 0
+prev_serial = ball.ball_serial.clone()
+g_mov = g_l = g_r = g_fl = 0
+wait_spd = []
 t_all = []  # episode time when the last ball was finished (successful episodes)
 
 with torch.inference_mode():
@@ -97,10 +104,12 @@ with torch.inference_mode():
         live = ~done
         ang, dist = ball_angle()
         gap = ball.touch_gap()
-        seen = live & (t_seen < 0) & (ang.abs() < HALF_FOV) & (dist < 6.0)
+        waiting = ball.waiting
+        seen = live & ~waiting & (t_seen < 0) & (ang.abs() < HALF_FOV) & (dist < 6.0)
         t_seen[seen] = t_now
-        touch = live & (t_touch < 0) & (gap < 0.03)
-        t_touch[touch] = t_now
+        if not use_wait:
+            touch = live & (t_touch < 0) & (gap < 0.03)
+            t_touch[touch] = t_now
         # gait
         vb = math_utils.quat_apply_inverse(math_utils.yaw_quat(robot.data.root_link_quat_w.torch), robot.data.root_lin_vel_w.torch)
         spd = vb[:, :2].norm(dim=1)
@@ -115,26 +124,42 @@ with torch.inference_mode():
             m = fc[:, k] & fwd
             if m.any():
                 land_lead[k] += (sign * fdx[m]).tolist()
-        stand = live & (gap < 0.03) & (spd < 0.1)
+        cont = csens.data.current_contact_time.torch[:, c_feet] > 0.0
+        mov = live & (spd > 0.3) & ~waiting
+        g_mov += int(mov.sum())
+        g_l += int((mov & cont[:, 0]).sum())
+        g_r += int((mov & cont[:, 1]).sum())
+        g_fl += int((mov & ~cont[:, 0] & ~cont[:, 1]).sum())
+        wait_spd += spd[live & waiting].tolist()
+        stand = live & (waiting if use_wait else (gap < 0.03)) & (spd < 0.1)
         stand_dx += fdx[stand].tolist()
         stand_w += fw[stand].tolist()
 
         actions = policy(obs["policy"], [obs["depth"]])
         obs, _, term, tout, _ = env.step(actions)
 
-        # balls finished in this step's command update (also the last one: all_done set, no new ball)
-        newb = live & (ball.balls_done != prev_count) & (ball.balls_done > prev_count)
+        t_end = t_now + env.step_dt
+        if use_wait:
+            # touch = balls_done +1 (ball hidden); finished = the wait ended (wait_end_step)
+            touched = live & (ball.balls_done > prev_count)
+            t_touch[touched] = t_end
+            newb = live & ball.wait_end_step
+        else:
+            # balls finished in this step's command update (also the last one: all_done set, no new ball)
+            newb = live & (ball.balls_done != prev_count) & (ball.balls_done > prev_count)
         for i in newb.nonzero().flatten().tolist():
             t_end = t_now + env.step_dt
             ts = t_seen[i].item() if t_seen[i] >= 0 else t_end
             tt = t_touch[i].item() if t_touch[i] >= 0 else t_end
             records.append((t_end - t_start[i].item(), ts - t_start[i].item(), tt - ts, t_end - tt, math.degrees(spawn_ang[i].item())))
-        if newb.any():
-            t_start[newb] = t_now + env.step_dt
-            t_seen[newb] = -1.0
-            t_touch[newb] = -1.0
+        placed = live & (ball.ball_serial != prev_serial)
+        if placed.any():
+            t_start[placed] = t_end
+            t_seen[placed] = -1.0
+            t_touch[placed] = -1.0
             a_new, _ = ball_angle()
-            spawn_ang[newb] = a_new[newb].abs()
+            spawn_ang[placed] = a_new[placed].abs()
+        prev_serial = ball.ball_serial.clone()
         balls_final[live] = torch.maximum(balls_final[live], ball.balls_done[live])
         prev_count = ball.balls_done.clone()
 
@@ -179,6 +204,12 @@ for k, nm in ((0, "left"), (1, "right")):
 if stand_dx:
     dx, w = torch.tensor(stand_dx), torch.tensor(stand_w)
     print(f"standing at the ball: feet dx {dx.mean() * 100:.1f} cm (|dx| {dx.abs().mean() * 100:.1f}), width {w.mean() * 100:.1f} cm")
+if g_mov:
+    print(f"gait while moving: left foot on ground {g_l / g_mov * 100:.0f} %, right {g_r / g_mov * 100:.0f} %, "
+          f"both in the air {g_fl / g_mov * 100:.0f} %")
+if wait_spd:
+    wsp = torch.tensor(wait_spd)
+    print(f"while waiting after a touch: speed mean {wsp.mean():.2f} m/s, still (< 0.3) {(wsp < 0.3).float().mean() * 100:.0f} %")
 print("====")
 env.close()
 simulation_app.close()

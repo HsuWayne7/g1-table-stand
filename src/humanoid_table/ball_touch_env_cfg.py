@@ -546,3 +546,47 @@ class BallTouch4EnvCfg_PLAY(BallTouch3EnvCfg_PLAY):
     def __post_init__(self):
         super().__post_init__()
         _ball4(self)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# ball5 (V5, from scratch): ball4b finished 5/5 balls in every eval episode, but hopped on the right foot (left foot
+# never landed, 58 % airborne, 1.6 m/s) and never stopped in the wait. Every loophole seen so far is closed here:
+#   gait : a foot in the air > 0.5 s, both feet in the air, speed > 1.2 m/s, feet < 15 cm apart are penalized;
+#          progress capped at 1.0 m/s; base height -10 -> -20; anti-lunge and feet air time kept
+#   task : the +30 needs standing still (< 0.3 m/s, < 0.5 rad/s) for 1 s after the touch (motion restarts the
+#          wait); a touch with the pelvis tilted > 25 deg does not count; fall -40 kept
+#   log  : per-episode left / right foot contact and flight fractions while moving, mean speed while waiting
+# ---------------------------------------------------------------------------------------------------------------
+_FEET_SENSOR = SceneEntityCfg("contact_forces", body_names=["left_ankle_roll_link", "right_ankle_roll_link"], preserve_order=True)
+
+
+def _ball5(cfg):
+    b = cfg.commands.ball
+    b.wait_still_required = True
+    b.wait_still_lin = 0.3
+    b.wait_still_ang = 0.5
+    b.max_tilt = math.radians(25.0)
+    b.gait_metrics = True
+    r = cfg.rewards
+    r.ball_progress.params["max_speed"] = 1.0
+    r.base_height.weight = -20.0
+    r.foot_air_long = RewTerm(
+        func=table_mdp.foot_air_too_long, weight=-5.0, params={"max_air": 0.5, "cap": 1.5, "sensor_cfg": _FEET_SENSOR}
+    )
+    r.flight = RewTerm(func=table_mdp.flight_phase, weight=-5.0, params={"sensor_cfg": _FEET_SENSOR})
+    r.over_speed = RewTerm(func=table_mdp.speed_over_limit, weight=-2.0, params={"limit": 1.2})
+    r.feet_close = RewTerm(func=table_mdp.feet_too_close, weight=-5.0, params={"min_width": 0.15, "asset_cfg": _FEET_LR})
+
+
+@configclass
+class BallTouchV5EnvCfg(BallTouch4EnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        _ball5(self)
+
+
+@configclass
+class BallTouchV5EnvCfg_PLAY(BallTouch4EnvCfg_PLAY):
+    def __post_init__(self):
+        super().__post_init__()
+        _ball5(self)
