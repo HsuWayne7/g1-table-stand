@@ -90,7 +90,9 @@ class BallCommand(CommandTerm):
             self._g_flight = torch.zeros(n, device=dev)
             self._g_wait_steps = torch.zeros(n, device=dev)
             self._g_wait_speed = torch.zeros(n, device=dev)
-            for k in ("left_contact", "right_contact", "flight", "wait_speed"):
+            self._g_seek_steps = torch.zeros(n, device=dev)
+            self._g_approach = torch.zeros(n, device=dev)
+            for k in ("left_contact", "right_contact", "flight", "wait_speed", "approach_speed"):
                 self.metrics[k] = torch.zeros(n, device=dev)
 
     def __str__(self) -> str:
@@ -116,6 +118,12 @@ class BallCommand(CommandTerm):
 
     def ball_xy_dist(self) -> torch.Tensor:
         return torch.linalg.norm(self.ball_pos_w[:, :2] - self.robot.data.root_pos_w.torch[:, :2], dim=1)
+
+    def approach_speed(self) -> torch.Tensor:
+        """(N,) base velocity toward the ball, horizontal (m/s); negative when moving away."""
+        d = self.ball_pos_w[:, :2] - self.robot.data.root_pos_w.torch[:, :2]
+        u = d / torch.linalg.norm(d, dim=1, keepdim=True).clamp(min=1e-6)
+        return (self.robot.data.root_lin_vel_w.torch[:, :2] * u).sum(dim=1)
 
     @property
     def waiting(self) -> torch.Tensor:
@@ -195,7 +203,8 @@ class BallCommand(CommandTerm):
         self.all_done[env_ids] = False
         self.ball_time_sum[env_ids] = 0.0
         if self._feet_sensor is not None:
-            for buf in (self._g_moving, self._g_left, self._g_right, self._g_flight, self._g_wait_steps, self._g_wait_speed):
+            for buf in (self._g_moving, self._g_left, self._g_right, self._g_flight, self._g_wait_steps, self._g_wait_speed,
+                        self._g_seek_steps, self._g_approach):
                 buf[env_ids] = 0.0
         self.gait_phase[env_ids] = 0.0
         self.place_ball(env_ids)
@@ -221,6 +230,10 @@ class BallCommand(CommandTerm):
         self.metrics["right_contact"] = self._g_right / m
         self.metrics["flight"] = self._g_flight / m
         self.metrics["wait_speed"] = self._g_wait_speed / self._g_wait_steps.clamp(min=1.0)
+        seek = (~self.waiting & ~self.all_done).float()
+        self._g_seek_steps += seek
+        self._g_approach += seek * self.approach_speed()
+        self.metrics["approach_speed"] = self._g_approach / self._g_seek_steps.clamp(min=1.0)
 
     def _update_command(self):
         self.success_step[:] = False
@@ -618,13 +631,19 @@ def gait_clock(env: ManagerBasedRLEnv, command_name: str) -> torch.Tensor:
     return torch.stack([torch.sin(a), torch.cos(a)], dim=1) * t.gait_clock_active().unsqueeze(1)
 
 
-def gait_phase_contact(env: ManagerBasedRLEnv, command_name: str, sensor_cfg: SceneEntityCfg) -> torch.Tensor:
+def gait_phase_contact(
+    env: ManagerBasedRLEnv, command_name: str, sensor_cfg: SceneEntityCfg, approach_full: float = 0.0
+) -> torch.Tensor:
     """Number of feet (0..2) whose contact matches the clock (on the ground in stance, in the air in swing);
-    0 while the clock is stopped. ``sensor_cfg.body_names``: left foot first."""
+    0 while the clock is stopped. ``sensor_cfg.body_names``: left foot first.
+    ``approach_full`` > 0: times clamp(speed toward the ball / approach_full, 0, 1): nothing for stepping in place,
+    backing off or circling; full at approach_full m/s toward the ball (ball8)."""
     t = _ball(env, command_name)
     contact = env.scene.sensors[sensor_cfg.name].data.current_contact_time.torch[:, sensor_cfg.body_ids] > 0.0
-    match = (contact == t.gait_stance()).float().sum(dim=1)
-    return match * t.gait_clock_active()
+    match = (contact == t.gait_stance()).float().sum(dim=1) * t.gait_clock_active()
+    if approach_full > 0:
+        match = match * (t.approach_speed() / approach_full).clamp(min=0.0, max=1.0)
+    return match
 
 
 def gait_swing_height(

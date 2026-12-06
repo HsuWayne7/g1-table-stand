@@ -666,3 +666,30 @@ class BallTouchV7EnvCfg_PLAY(BallTouchV6EnvCfg_PLAY):
     def __post_init__(self):
         super().__post_init__()
         _ball7(self)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# ball8 (V8, from scratch): ball7 stopped at it 3015: the clock fixed the gait (feet on the ground 55 % / 54 %, ~90 %
+# in rhythm) but it stepped in place (~0.06 balls per episode from it 500 on): the clock reward ~3.6 per episode was
+# paid in place, approaching the ball only ~0.13.
+#   * clock reward x clamp(speed toward the ball / 0.3, 0, 1): 0 in place / backing off; full at >= 0.3 m/s toward it.
+#     Early on the balls are within +-40 deg ahead, so plain walking forward in rhythm already pays (before vision works)
+#   * log: mean speed toward the ball while seeking (Metrics/ball/approach_speed)
+#   * everything else as ball7
+# ---------------------------------------------------------------------------------------------------------------
+def _ball8(cfg):
+    cfg.rewards.gait_contact.params["approach_full"] = 0.3
+
+
+@configclass
+class BallTouchV8EnvCfg(BallTouchV7EnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        _ball8(self)
+
+
+@configclass
+class BallTouchV8EnvCfg_PLAY(BallTouchV7EnvCfg_PLAY):
+    def __post_init__(self):
+        super().__post_init__()
+        _ball8(self)
