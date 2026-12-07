@@ -164,3 +164,165 @@ class G1WalkEnvCfg_PLAY(G1WalkEnvCfg):
         self.observations.policy.enable_corruption = False
         self.events.base_external_force_torque = None
         self.events.push_robot = None
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# walk2: walk1 stopped at it 1009 (72 % falls, 0.92 m/s tracking error, hops when the command is zero). Rebuilt on
+# Unitree's own G1 velocity recipe (unitree_rl_lab tasks/locomotion/robots/g1/29dof/velocity_env_cfg.py), adapted:
+#   * command curriculum: ranges start at +-0.1 and widen by 0.1 when tracking > 80 % (limits vx -0.5..1.5,
+#     vy +-0.3, wz +-1.0; Unitree: vx 1.0, wz 0.2 without a yaw curriculum), resampled every 10 s, 10 % stand
+#   * all 23 joints driven (scale 0.25); 5-frame observation history, ang vel x0.2, joint vel x0.05
+#   * reset standing still (no random base velocity), joint velocity +-1; push +-0.5 m/s every 5 s
+#   * Unitree's rewards (alive, orientation -5, action rate -0.05, foot clearance, undesired contacts, energy ...),
+#     gait clock kept (0.5, only while walking), light stand rewards for a zero command
+#   * terminations: tilt > 0.8 rad, pelvis below 0.2 m
+# ---------------------------------------------------------------------------------------------------------------
+from isaaclab.managers import CurriculumTermCfg as CurrTerm  # noqa: E402
+
+WALK2_VX = (-0.5, 1.5)
+WALK2_VY = (-0.3, 0.3)
+WALK2_WZ = (-1.0, 1.0)
+
+
+@configclass
+class Walk2ObservationsCfg:
+    @configclass
+    class PolicyCfg(ObsGroup):
+        base_ang_vel = ObsTerm(func=mdp.base_ang_vel, scale=0.2, noise=Unoise(n_min=-0.2, n_max=0.2))
+        projected_gravity = ObsTerm(func=mdp.projected_gravity, noise=Unoise(n_min=-0.05, n_max=0.05))
+        velocity_commands = ObsTerm(func=mdp.generated_commands, params={"command_name": "base_velocity"})
+        gait_clock = ObsTerm(func=W.walk_gait_clock, params={"command_name": "base_velocity"})
+        joint_pos = ObsTerm(func=mdp.joint_pos_rel, noise=Unoise(n_min=-0.01, n_max=0.01))
+        joint_vel = ObsTerm(func=mdp.joint_vel_rel, scale=0.05, noise=Unoise(n_min=-1.5, n_max=1.5))
+        actions = ObsTerm(func=mdp.last_action)
+
+        def __post_init__(self):
+            self.history_length = 5
+            self.enable_corruption = True
+            self.concatenate_terms = True
+
+    @configclass
+    class CriticCfg(ObsGroup):
+        base_lin_vel = ObsTerm(func=mdp.base_lin_vel)
+        base_ang_vel = ObsTerm(func=mdp.base_ang_vel, scale=0.2)
+        projected_gravity = ObsTerm(func=mdp.projected_gravity)
+        velocity_commands = ObsTerm(func=mdp.generated_commands, params={"command_name": "base_velocity"})
+        gait_clock = ObsTerm(func=W.walk_gait_clock, params={"command_name": "base_velocity"})
+        joint_pos = ObsTerm(func=mdp.joint_pos_rel)
+        joint_vel = ObsTerm(func=mdp.joint_vel_rel, scale=0.05)
+        actions = ObsTerm(func=mdp.last_action)
+
+        def __post_init__(self):
+            self.history_length = 5
+            self.enable_corruption = False
+            self.concatenate_terms = True
+
+    policy: PolicyCfg = PolicyCfg()
+    critic: CriticCfg = CriticCfg()
+
+
+@configclass
+class Walk2RewardsCfg:
+    track_lin_vel_xy = RewTerm(
+        func=mdp.track_lin_vel_xy_yaw_frame_exp, weight=1.0, params={"command_name": "base_velocity", "std": 0.5}
+    )
+    track_ang_vel_z = RewTerm(func=mdp.track_ang_vel_z_exp, weight=0.5, params={"command_name": "base_velocity", "std": 0.5})
+    alive = RewTerm(func=mdp.is_alive, weight=0.15)
+    base_linear_velocity = RewTerm(func=mdp.lin_vel_z_l2, weight=-2.0)
+    base_angular_velocity = RewTerm(func=mdp.ang_vel_xy_l2, weight=-0.05)
+    joint_vel = RewTerm(func=mdp.joint_vel_l2, weight=-0.001)
+    joint_acc = RewTerm(func=mdp.joint_acc_l2, weight=-2.5e-7)
+    action_rate = RewTerm(func=mdp.action_rate_l2, weight=-0.05)
+    dof_pos_limits = RewTerm(func=mdp.joint_pos_limits, weight=-5.0)
+    energy = RewTerm(func=W.walk_energy, weight=-2.0e-5)
+    joint_deviation_arms = RewTerm(
+        func=mdp.joint_deviation_l1, weight=-0.1, params={"asset_cfg": SceneEntityCfg("robot", joint_names=ARM_JOINTS_23)}
+    )
+    joint_deviation_waists = RewTerm(
+        func=mdp.joint_deviation_l1, weight=-1.0, params={"asset_cfg": SceneEntityCfg("robot", joint_names=["waist.*"])}
+    )
+    joint_deviation_legs = RewTerm(
+        func=mdp.joint_deviation_l1,
+        weight=-1.0,
+        params={"asset_cfg": SceneEntityCfg("robot", joint_names=[".*_hip_roll_joint", ".*_hip_yaw_joint"])},
+    )
+    flat_orientation_l2 = RewTerm(func=mdp.flat_orientation_l2, weight=-5.0)
+    base_height = RewTerm(func=mdp.base_height_l2, weight=-10.0, params={"target_height": 0.78})
+    gait = RewTerm(func=W.walk_gait_contact, weight=0.5, params={"command_name": "base_velocity", "sensor_cfg": _FEET_SENSOR})
+    feet_slide = RewTerm(func=mdp.feet_slide, weight=-0.2, params={"sensor_cfg": _FEET_SENSOR, "asset_cfg": _FEET_BODY})
+    feet_clearance = RewTerm(
+        func=W.foot_clearance, weight=1.0, params={"std": 0.05, "tanh_mult": 2.0, "target_height": 0.1, "asset_cfg": _FEET_BODY}
+    )
+    undesired_contacts = RewTerm(
+        func=mdp.undesired_contacts,
+        weight=-1.0,
+        params={"threshold": 1.0, "sensor_cfg": SceneEntityCfg("contact_forces", body_names=["(?!.*ankle.*).*"])},
+    )
+    # zero command: stand still (ours, light; the upper layer stops the robot with a zero command)
+    stand_feet = RewTerm(func=W.stand_feet_contact, weight=0.25, params={"command_name": "base_velocity", "sensor_cfg": _FEET_SENSOR})
+    stand_motion = RewTerm(func=W.stand_still_motion, weight=-1.0, params={"command_name": "base_velocity"})
+    stand_pose = RewTerm(
+        func=W.stand_joint_deviation,
+        weight=-0.3,
+        params={"command_name": "base_velocity", "asset_cfg": SceneEntityCfg("robot", joint_names=LEG_JOINTS_23)},
+    )
+
+
+@configclass
+class Walk2TerminationsCfg:
+    time_out = DoneTerm(func=mdp.time_out, time_out=True)
+    base_height = DoneTerm(func=mdp.root_height_below_minimum, params={"minimum_height": 0.2})
+    bad_orientation = DoneTerm(func=mdp.bad_orientation, params={"limit_angle": 0.8})
+
+
+@configclass
+class G1Walk2EnvCfg(G1WalkEnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        self.observations = Walk2ObservationsCfg()
+        self.rewards = Walk2RewardsCfg()
+        self.terminations = Walk2TerminationsCfg()
+        # all 23 joints, as Unitree
+        self.actions.joint_pos.joint_names = [".*"]
+        self.actions.joint_pos.scale = 0.25
+        # commands: start tiny, widened by the curriculum
+        c = self.commands.base_velocity
+        c.resampling_time_range = (10.0, 10.0)
+        c.rel_standing_envs = 0.10
+        c.ranges.lin_vel_x = (-0.1, 0.1)
+        c.ranges.lin_vel_y = (-0.1, 0.1)
+        c.ranges.ang_vel_z = (-0.1, 0.1)
+        self.curriculum.cmd_levels = CurrTerm(
+            func=W.vel_cmd_levels,
+            params={
+                "command_name": "base_velocity",
+                "lin_term": "track_lin_vel_xy",
+                "ang_term": "track_ang_vel_z",
+                "lin_x_limit": WALK2_VX,
+                "lin_y_limit": WALK2_VY,
+                "ang_limit": WALK2_WZ,
+            },
+        )
+        # events
+        self.events.reset_base.params["velocity_range"] = {k: (0.0, 0.0) for k in ("x", "y", "z", "roll", "pitch", "yaw")}
+        self.events.reset_robot_joints.params["position_range"] = (1.0, 1.0)
+        self.events.reset_robot_joints.params["velocity_range"] = (-1.0, 1.0)
+        self.events.physics_material.params["static_friction_range"] = (0.3, 1.0)
+        self.events.physics_material.params["dynamic_friction_range"] = (0.3, 1.0)
+        self.events.push_robot.interval_range_s = (5.0, 5.0)
+        self.events.push_robot.params["velocity_range"] = {"x": (-0.5, 0.5), "y": (-0.5, 0.5)}
+        self.episode_length_s = 20.0
+
+
+@configclass
+class G1Walk2EnvCfg_PLAY(G1Walk2EnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        self.scene.num_envs = 32
+        self.scene.env_spacing = 2.5
+        self.observations.policy.enable_corruption = False
+        self.events.base_external_force_torque = None
+        self.events.push_robot = None
+        self.curriculum.cmd_levels = None
+        c = self.commands.base_velocity
+        c.ranges.lin_vel_x, c.ranges.lin_vel_y, c.ranges.ang_vel_z = WALK2_VX, WALK2_VY, WALK2_WZ

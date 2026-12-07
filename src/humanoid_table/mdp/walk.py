@@ -87,3 +87,50 @@ def stand_joint_deviation(
     r = env.scene[asset_cfg.name]
     d = (r.data.joint_pos.torch[:, asset_cfg.joint_ids] - r.data.default_joint_pos.torch[:, asset_cfg.joint_ids]).abs()
     return d.sum(dim=1) * ~t.moving()
+
+
+# ====================================================================== walk2: Unitree's G1 velocity recipe
+def walk_energy(env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot")) -> torch.Tensor:
+    """Sum |torque x joint velocity| (W), as Unitree's ``energy`` reward."""
+    r = env.scene[asset_cfg.name]
+    return (r.data.applied_torque.torch * r.data.joint_vel.torch).abs().sum(dim=1)
+
+
+def foot_clearance(
+    env: ManagerBasedRLEnv, target_height: float, std: float, tanh_mult: float, asset_cfg: SceneEntityCfg
+) -> torch.Tensor:
+    """Unitree's foot_clearance_reward: exp(-sum((z - target)^2 * tanh(tanh_mult * |v_foot_xy|)) / std)."""
+    r = env.scene[asset_cfg.name]
+    err = (r.data.body_pos_w.torch[:, asset_cfg.body_ids, 2] - target_height) ** 2
+    vel = torch.tanh(tanh_mult * torch.norm(r.data.body_lin_vel_w.torch[:, asset_cfg.body_ids, :2], dim=2))
+    return torch.exp(-torch.sum(err * vel, dim=1) / std)
+
+
+def vel_cmd_levels(
+    env: ManagerBasedRLEnv,
+    env_ids,
+    command_name: str,
+    lin_term: str,
+    ang_term: str,
+    lin_x_limit: tuple[float, float],
+    lin_y_limit: tuple[float, float],
+    ang_limit: tuple[float, float],
+    step: float = 0.1,
+    promote: float = 0.8,
+) -> torch.Tensor:
+    """Command range curriculum as Unitree's lin_vel_cmd_levels (+ the same for yaw rate): once per episode length,
+    if the mean episode tracking reward of the reset envs is above ``promote`` x its weight, widen the ranges by
+    ``step`` on both sides, up to the limits. Returns the current max forward command."""
+    rng = _cmd(env, command_name).cfg.ranges
+    if env.common_step_counter % env.max_episode_length == 0 and len(env_ids) > 0:
+        rm = env.reward_manager
+        for term, keys, limits in (
+            (lin_term, ("lin_vel_x", "lin_vel_y"), (lin_x_limit, lin_y_limit)),
+            (ang_term, ("ang_vel_z",), (ang_limit,)),
+        ):
+            mean = torch.mean(rm._episode_sums[term][env_ids]) / env.max_episode_length_s
+            if mean > promote * rm.get_term_cfg(term).weight:
+                for k, lim in zip(keys, limits):
+                    lo, hi = getattr(rng, k)
+                    setattr(rng, k, (max(lo - step, lim[0]), min(hi + step, lim[1])))
+    return torch.tensor(rng.lin_vel_x[1], device=env.device)

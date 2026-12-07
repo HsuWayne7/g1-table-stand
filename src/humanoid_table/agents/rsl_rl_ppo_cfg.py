@@ -134,3 +134,16 @@ class G1WalkPPORunnerCfg(TableStandPPORunnerCfg):
     max_iterations = 3000
     save_interval = 100
     experiment_name = "g1_23_walk"
+
+
+@configclass
+class G1Walk2PPORunnerCfg(G1WalkPPORunnerCfg):
+    """Unitree's G1 velocity PPO: 512-256-128, entropy 0.01."""
+
+    max_iterations = 6000
+
+    def __post_init__(self):
+        super().__post_init__()
+        self.actor.hidden_dims = [512, 256, 128]
+        self.critic.hidden_dims = [512, 256, 128]
+        self.algorithm.entropy_coef = 0.01

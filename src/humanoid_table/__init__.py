@@ -167,6 +167,8 @@ _TASKS = {
     # two-layer ball task, stage 1: G1 23-DoF walking skill following velocity commands
     "Isaac-G1-23-Walk-v0": ("walk_env_cfg:G1WalkEnvCfg", "G1WalkPPORunnerCfg"),
     "Isaac-G1-23-Walk-Play-v0": ("walk_env_cfg:G1WalkEnvCfg_PLAY", "G1WalkPPORunnerCfg"),
+    "Isaac-G1-23-Walk2-v0": ("walk_env_cfg:G1Walk2EnvCfg", "G1Walk2PPORunnerCfg"),
+    "Isaac-G1-23-Walk2-Play-v0": ("walk_env_cfg:G1Walk2EnvCfg_PLAY", "G1Walk2PPORunnerCfg"),
 }
 
 
