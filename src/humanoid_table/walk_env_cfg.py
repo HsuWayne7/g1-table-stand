@@ -326,3 +326,25 @@ class G1Walk2EnvCfg_PLAY(G1Walk2EnvCfg):
         self.curriculum.cmd_levels = None
         c = self.commands.base_velocity
         c.ranges.lin_vel_x, c.ranges.lin_vel_y, c.ranges.ang_vel_z = WALK2_VX, WALK2_VY, WALK2_WZ
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# walk3: fine-tune walk2b (model_5100). walk2b tracks vx/vy well up to 1.5 m/s with 0 falls, but turns only
+# ~0.1 rad/s (the yaw curriculum never promoted) and falls when the command switches from moving to zero
+# (64/64 after fwd 1.0 + turn 0.5). Changes: full command ranges from the start (no curriculum, yaw +-1), commands
+# resampled every 2-5 s with 25 % zero commands, so turning and stopping from motion happen often.
+# ---------------------------------------------------------------------------------------------------------------
+@configclass
+class G1Walk3EnvCfg(G1Walk2EnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        self.curriculum.cmd_levels = None
+        c = self.commands.base_velocity
+        c.ranges.lin_vel_x, c.ranges.lin_vel_y, c.ranges.ang_vel_z = WALK2_VX, WALK2_VY, WALK2_WZ
+        c.resampling_time_range = (2.0, 5.0)
+        c.rel_standing_envs = 0.25
+
+
+@configclass
+class G1Walk3EnvCfg_PLAY(G1Walk2EnvCfg_PLAY):
+    pass

@@ -169,6 +169,8 @@ _TASKS = {
     "Isaac-G1-23-Walk-Play-v0": ("walk_env_cfg:G1WalkEnvCfg_PLAY", "G1WalkPPORunnerCfg"),
     "Isaac-G1-23-Walk2-v0": ("walk_env_cfg:G1Walk2EnvCfg", "G1Walk2PPORunnerCfg"),
     "Isaac-G1-23-Walk2-Play-v0": ("walk_env_cfg:G1Walk2EnvCfg_PLAY", "G1Walk2PPORunnerCfg"),
+    "Isaac-G1-23-Walk3-v0": ("walk_env_cfg:G1Walk3EnvCfg", "G1Walk2PPORunnerCfg"),
+    "Isaac-G1-23-Walk3-Play-v0": ("walk_env_cfg:G1Walk3EnvCfg_PLAY", "G1Walk2PPORunnerCfg"),
 }
 
 
