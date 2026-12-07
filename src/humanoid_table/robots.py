@@ -1,6 +1,6 @@
 """Unitree G1 23-DoF (the user's real robot) from Unitree's official URDF.
 
-USD: converted by scripts/convert_g1_23dof.py from g1_description-main/urdf/g1_23dof.urdf (fixed joints merged).
+USD: converted by scripts/convert_g1_23dof.py from ~/g1_description/urdf/g1_23dof.urdf (fixed joints merged).
 Joints (23): legs 6 x 2, waist_yaw, arms 5 x 2 (shoulder pitch / roll / yaw, elbow, wrist_roll); rubber hands.
 
 Init pose and actuators copied from Unitree's Isaac Lab training code, UNITREE_G1_23DOF_CFG in

@@ -1,6 +1,6 @@
 """Convert Unitree's official G1 23-DoF URDF to USD for Isaac Lab.
 
-Input : /home/wayne/Downloads/g1_description-main/urdf/g1_23dof.urdf (unchanged)
+Input : /home/wayne/g1_description/urdf/g1_23dof.urdf (unchanged)
 Output: /home/wayne/hunanoid_ws/assets/g1_23dof/ (the importer never overwrites: a rerun writes g1_23dof_1, _2, ...)
 
 Every link gets PhysxContactReportAPI (the tree is nested, see below). Fixed joints are merged (head, logo, IMUs,
@@ -15,8 +15,8 @@ import argparse
 from isaaclab.app import AppLauncher
 
 parser = argparse.ArgumentParser()
-parser.add_argument("--urdf", default="/home/wayne/Downloads/g1_description-main/urdf/g1_23dof.urdf")
-parser.add_argument("--pkg", default="/home/wayne/Downloads/g1_description-main")
+parser.add_argument("--urdf", default="/home/wayne/g1_description/urdf/g1_23dof.urdf")
+parser.add_argument("--pkg", default="/home/wayne/g1_description")
 parser.add_argument("--out", default="/home/wayne/hunanoid_ws/assets/g1_23dof")
 AppLauncher.add_app_launcher_args(parser)
 args = parser.parse_args()
