@@ -40,6 +40,7 @@ from .ball import (  # noqa: F401
     BallCurriculum,
     all_balls_done,
     all_done_time_bonus,
+    ball_distance_linear,
     ball_heading_tracking,
     ball_near_tanh,
     ball_touch_fine,

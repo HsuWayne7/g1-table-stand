@@ -462,6 +462,14 @@ def ball_near_tanh(env: ManagerBasedRLEnv, std: float, command_name: str) -> tor
     return (1.0 - torch.tanh(t.touch_gap().clamp(min=0.0) / std)) * ~t.waiting
 
 
+def ball_distance_linear(env: ManagerBasedRLEnv, zero_dist: float, min_value: float, command_name: str) -> torch.Tensor:
+    """Closer = more, farther = less (ball9): clamp(1 - gap / zero_dist, min_value, 1), gap = distance to the ball
+    surface (m). Positive inside zero_dist, negative beyond, floored at min_value. 0 while waiting / all done."""
+    t = _ball(env, command_name)
+    r = (1.0 - t.touch_gap().clamp(min=0.0) / zero_dist).clamp(min=min_value, max=1.0)
+    return r * ~(t.waiting | t.all_done)
+
+
 def ball_touch_fine(env: ManagerBasedRLEnv, std: float, command_name: str) -> torch.Tensor:
     """Fine approach reward 1 / (1 + (max(gap, 0) / std)^2): 1 when touching, 0.8 at 0.5*std."""
     t = _ball(env, command_name)

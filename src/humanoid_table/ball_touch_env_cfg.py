@@ -693,3 +693,34 @@ class BallTouchV8EnvCfg_PLAY(BallTouchV7EnvCfg_PLAY):
     def __post_init__(self):
         super().__post_init__()
         _ball8(self)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# ball9 (V9, from scratch): ball8 stopped at it 1014: it learned to stand still (approach speed -0.01 m/s, flat since
+# it 700); the distance reward 1 - tanh(gap / 1) x 1 was almost flat at 1-2.5 m (~0.1 per episode). User: "closer =
+# more points, farther = more penalty":
+#   * ball_near replaced by 2 x clamp(1 - gap / 2 m, -1, 1) per s: +2 touching, +1 at 1 m, 0 at 2 m, -1 at 3 m,
+#     -2 from 4 m on; every metre closer = +1 per s. Worst case over a 20 s episode -40 = one fall (no reason to fall)
+#   * everything else as ball8 (clock reward only while the distance shrinks)
+# ---------------------------------------------------------------------------------------------------------------
+def _ball9(cfg):
+    cfg.rewards.ball_near = None
+    cfg.rewards.ball_dist = RewTerm(
+        func=table_mdp.ball_distance_linear,
+        weight=2.0,
+        params={"zero_dist": 2.0, "min_value": -1.0, "command_name": "ball"},
+    )
+
+
+@configclass
+class BallTouchV9EnvCfg(BallTouchV8EnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        _ball9(self)
+
+
+@configclass
+class BallTouchV9EnvCfg_PLAY(BallTouchV8EnvCfg_PLAY):
+    def __post_init__(self):
+        super().__post_init__()
+        _ball9(self)

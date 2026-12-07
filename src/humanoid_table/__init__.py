@@ -162,6 +162,8 @@ _TASKS = {
     "Isaac-G1-BallTouchV7-Play-v0": ("ball_touch_env_cfg:BallTouchV7EnvCfg_PLAY", "BallTouchPPORunnerCfg"),
     "Isaac-G1-BallTouchV8-v0": ("ball_touch_env_cfg:BallTouchV8EnvCfg", "BallTouchPPORunnerCfg"),
     "Isaac-G1-BallTouchV8-Play-v0": ("ball_touch_env_cfg:BallTouchV8EnvCfg_PLAY", "BallTouchPPORunnerCfg"),
+    "Isaac-G1-BallTouchV9-v0": ("ball_touch_env_cfg:BallTouchV9EnvCfg", "BallTouchPPORunnerCfg"),
+    "Isaac-G1-BallTouchV9-Play-v0": ("ball_touch_env_cfg:BallTouchV9EnvCfg_PLAY", "BallTouchPPORunnerCfg"),
 }
 
 
