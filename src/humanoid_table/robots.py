@@ -12,7 +12,7 @@ import isaaclab.sim as sim_utils
 from isaaclab.actuators import ImplicitActuatorCfg
 from isaaclab.assets import ArticulationCfg
 
-G1_23DOF_USD = "/home/wayne/hunanoid_ws/assets/g1_23dof/g1_23dof/g1_23dof.usda"
+G1_23DOF_USD = "/home/wayne/hunanoid_ws/assets/g1_23dof/g1_23dof_1/g1_23dof.usda"  # with contact reporters on all links
 
 D435_OFFSET_POS = (0.0576235, 0.01753, 0.41987)
 """D435 mount in the torso_link frame (URDF d435_joint)."""
@@ -88,3 +88,11 @@ G1_23DOF_CFG = ArticulationCfg(
     },
 )
 """Unitree G1 23-DoF, official URDF + Unitree's Isaac Lab actuator settings."""
+
+# The converted USD keeps the URDF tree (links nested under their parents, below Robot/Geometry), so a sensor
+# regex like "Robot/.*" only reaches the first level. Use these paths instead (relative to the robot prim).
+G1_23_ROOT = "Geometry/pelvis"
+G1_23_FEET_PRIM = (
+    G1_23_ROOT + "/.*_hip_pitch_link/.*_hip_roll_link/.*_hip_yaw_link/.*_knee_link/.*_ankle_pitch_link/.*_ankle_roll_link"
+)
+G1_23_TORSO_PRIM = G1_23_ROOT + "/torso_link"

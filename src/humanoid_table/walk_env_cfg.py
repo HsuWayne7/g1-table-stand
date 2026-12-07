@@ -1,0 +1,166 @@
+"""Two-layer ball task, stage 1: G1 23-DoF blind walking skill that follows velocity commands.
+
+Built on Isaac Lab's official flat G1 velocity task (G1FlatEnvCfg), changed to:
+  * robot: Unitree's official G1 23-DoF (robots.G1_23DOF_CFG); the policy drives the 12 leg joints (action scale
+    0.25 as Unitree), waist and arms are held at the default pose by their PD
+  * commands: vx -0.5..1.5 m/s, vy +-0.3 m/s, yaw rate +-1 rad/s, resampled every 2-5 s (the upper layer will change
+    commands at any time), 15 % zero command (stand)
+  * gait clock 0.8 s (as Unitree / ball7): input sin / cos; reward = feet matching the clock while walking; with a
+    zero command the clock stops, input (0, 0), reward both feet down + no drifting + default leg pose
+  * policy input has no base linear velocity (not measured on the real robot); the critic gets it (privileged)
+"""
+
+import math
+
+from isaaclab.managers import EventTermCfg as EventTerm
+from isaaclab.managers import ObservationGroupCfg as ObsGroup
+from isaaclab.managers import ObservationTermCfg as ObsTerm
+from isaaclab.managers import RewardTermCfg as RewTerm
+from isaaclab.managers import SceneEntityCfg
+from isaaclab.managers import TerminationTermCfg as DoneTerm
+from isaaclab.utils.configclass import configclass
+from isaaclab.utils.noise import UniformNoiseCfg as Unoise
+
+import isaaclab_tasks.manager_based.locomotion.velocity.mdp as mdp
+from isaaclab_tasks.manager_based.locomotion.velocity.config.g1.flat_env_cfg import G1FlatEnvCfg
+
+from . import mdp as table_mdp
+from .mdp import walk as W
+from isaaclab.sensors import ContactSensorCfg
+
+from .robots import G1_23_FEET_PRIM, G1_23_TORSO_PRIM, G1_23DOF_CFG
+
+LEG_JOINTS_23 = [
+    ".*_hip_pitch_joint",
+    ".*_hip_roll_joint",
+    ".*_hip_yaw_joint",
+    ".*_knee_joint",
+    ".*_ankle_pitch_joint",
+    ".*_ankle_roll_joint",
+]
+ARM_JOINTS_23 = [".*_shoulder_pitch_joint", ".*_shoulder_roll_joint", ".*_shoulder_yaw_joint", ".*_elbow_joint", ".*_wrist_roll_joint"]
+FEET_LR = ["left_ankle_roll_link", "right_ankle_roll_link"]
+_FEET_SENSOR = SceneEntityCfg("contact_forces", body_names=FEET_LR, preserve_order=True)
+_FEET_BODY = SceneEntityCfg("robot", body_names=FEET_LR, preserve_order=True)
+WALK_SWING_Z = 0.12  # ankle_roll_link z when standing 0.035 m (check_walk.py) -> foot lifted ~8 cm (checked in check_walk.py)
+VX_RANGE = (-0.5, 1.5)
+VY_RANGE = (-0.3, 0.3)
+WZ_RANGE = (-1.0, 1.0)
+
+
+@configclass
+class WalkObservationsCfg:
+    @configclass
+    class PolicyCfg(ObsGroup):
+        base_ang_vel = ObsTerm(func=mdp.base_ang_vel, noise=Unoise(n_min=-0.2, n_max=0.2))
+        projected_gravity = ObsTerm(func=mdp.projected_gravity, noise=Unoise(n_min=-0.05, n_max=0.05))
+        velocity_commands = ObsTerm(func=mdp.generated_commands, params={"command_name": "base_velocity"})
+        gait_clock = ObsTerm(func=W.walk_gait_clock, params={"command_name": "base_velocity"})
+        joint_pos = ObsTerm(func=mdp.joint_pos_rel, noise=Unoise(n_min=-0.01, n_max=0.01))
+        joint_vel = ObsTerm(func=mdp.joint_vel_rel, noise=Unoise(n_min=-1.5, n_max=1.5))
+        actions = ObsTerm(func=mdp.last_action)
+
+        def __post_init__(self):
+            self.enable_corruption = True
+            self.concatenate_terms = True
+
+    @configclass
+    class CriticCfg(ObsGroup):
+        base_lin_vel = ObsTerm(func=mdp.base_lin_vel)
+        base_ang_vel = ObsTerm(func=mdp.base_ang_vel)
+        projected_gravity = ObsTerm(func=mdp.projected_gravity)
+        velocity_commands = ObsTerm(func=mdp.generated_commands, params={"command_name": "base_velocity"})
+        gait_clock = ObsTerm(func=W.walk_gait_clock, params={"command_name": "base_velocity"})
+        joint_pos = ObsTerm(func=mdp.joint_pos_rel)
+        joint_vel = ObsTerm(func=mdp.joint_vel_rel)
+        actions = ObsTerm(func=mdp.last_action)
+        base_height = ObsTerm(func=mdp.base_pos_z)
+        feet_forces = ObsTerm(func=table_mdp.feet_contact_forces, params={"sensor_cfg": _FEET_SENSOR}, scale=0.01)
+
+        def __post_init__(self):
+            self.enable_corruption = False
+            self.concatenate_terms = True
+
+    policy: PolicyCfg = PolicyCfg()
+    critic: CriticCfg = CriticCfg()
+
+
+@configclass
+class G1WalkEnvCfg(G1FlatEnvCfg):
+    observations: WalkObservationsCfg = WalkObservationsCfg()
+
+    def __post_init__(self):
+        super().__post_init__()
+        # -- robot
+        self.scene.robot = G1_23DOF_CFG.replace(prim_path="{ENV_REGEX_NS}/Robot")
+        self.scene.num_envs = 4096
+        # contact sensors: the USD is nested (see robots.py) -> one sensor for the feet, one for the torso
+        self.scene.contact_forces.prim_path = "{ENV_REGEX_NS}/Robot/" + G1_23_FEET_PRIM
+        self.scene.torso_contact = ContactSensorCfg(prim_path="{ENV_REGEX_NS}/Robot/" + G1_23_TORSO_PRIM, history_length=3)
+        self.terminations.base_contact.params["sensor_cfg"] = SceneEntityCfg("torso_contact", body_names="torso_link")
+        self.actions.joint_pos.joint_names = LEG_JOINTS_23
+        self.actions.joint_pos.scale = 0.25
+        # -- commands
+        c = W.GaitVelocityCommandCfg(
+            asset_name="robot",
+            resampling_time_range=(2.0, 5.0),
+            rel_standing_envs=0.15,
+            rel_heading_envs=0.0,
+            heading_command=False,
+            debug_vis=True,
+            ranges=W.GaitVelocityCommandCfg.Ranges(lin_vel_x=VX_RANGE, lin_vel_y=VY_RANGE, ang_vel_z=WZ_RANGE),
+        )
+        self.commands.base_velocity = c
+        # -- events: hold waist / arms at the default pose, torso mass +-, friction range, pushes
+        self.events.hold_default_joints = EventTerm(func=table_mdp.hold_default_joint_targets, mode="reset")
+        self.events.physics_material.params["static_friction_range"] = (0.4, 1.0)
+        self.events.physics_material.params["dynamic_friction_range"] = (0.4, 0.8)
+        self.events.add_torso_mass = EventTerm(
+            func=mdp.randomize_rigid_body_mass,
+            mode="startup",
+            params={
+                "asset_cfg": SceneEntityCfg("robot", body_names="torso_link"),
+                "mass_distribution_params": (-1.0, 3.0),
+                "operation": "add",
+            },
+        )
+        # -- rewards (official G1 flat values kept unless changed here)
+        r = self.rewards
+        r.feet_air_time = None  # replaced by the gait clock (air time was gamed in ball4 / 5 / 6)
+        r.gait_contact = RewTerm(
+            func=W.walk_gait_contact, weight=0.5, params={"command_name": "base_velocity", "sensor_cfg": _FEET_SENSOR}
+        )
+        r.swing_height = RewTerm(
+            func=W.walk_swing_height,
+            weight=-20.0,
+            params={"height": WALK_SWING_Z, "command_name": "base_velocity", "sensor_cfg": _FEET_SENSOR, "asset_cfg": _FEET_BODY},
+        )
+        r.stand_feet = RewTerm(
+            func=W.stand_feet_contact, weight=0.5, params={"command_name": "base_velocity", "sensor_cfg": _FEET_SENSOR}
+        )
+        r.stand_motion = RewTerm(func=W.stand_still_motion, weight=-2.0, params={"command_name": "base_velocity"})
+        r.stand_pose = RewTerm(
+            func=W.stand_joint_deviation,
+            weight=-0.5,
+            params={"command_name": "base_velocity", "asset_cfg": SceneEntityCfg("robot", joint_names=LEG_JOINTS_23)},
+        )
+        r.feet_slide.params["sensor_cfg"] = _FEET_SENSOR
+        r.feet_slide.params["asset_cfg"] = _FEET_BODY
+        r.feet_close = RewTerm(func=table_mdp.feet_too_close, weight=-5.0, params={"min_width": 0.15, "asset_cfg": _FEET_BODY})
+        r.base_height = RewTerm(func=mdp.base_height_l2, weight=-10.0, params={"target_height": 0.76})
+        r.joint_deviation_arms.params["asset_cfg"] = SceneEntityCfg("robot", joint_names=ARM_JOINTS_23)
+        r.joint_deviation_fingers = None
+        r.joint_deviation_torso.params["asset_cfg"] = SceneEntityCfg("robot", joint_names="waist_yaw_joint")
+        # -- terminations: torso on the ground or tilted > 1 rad
+        self.terminations.bad_orientation = DoneTerm(func=mdp.bad_orientation, params={"limit_angle": 1.0})
+
+
+@configclass
+class G1WalkEnvCfg_PLAY(G1WalkEnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        self.scene.num_envs = 32
+        self.scene.env_spacing = 2.5
+        self.observations.policy.enable_corruption = False
+        self.events.base_external_force_torque = None
+        self.events.push_robot = None

@@ -124,3 +124,13 @@ class BallTouchPPORunnerCfg(TableStandDepthPPORunnerCfg):
     experiment_name = "g1_ball_touch"
     max_iterations = 6000
     obs_groups = {"actor": ["policy", "depth"], "critic": ["critic"]}
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Two-layer ball task, stage 1: G1 23-DoF walking skill (official G1 flat PPO settings, asymmetric critic)
+# ---------------------------------------------------------------------------------------------------------------
+@configclass
+class G1WalkPPORunnerCfg(TableStandPPORunnerCfg):
+    max_iterations = 3000
+    save_interval = 100
+    experiment_name = "g1_23_walk"

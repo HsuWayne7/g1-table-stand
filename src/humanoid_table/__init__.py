@@ -164,6 +164,9 @@ _TASKS = {
     "Isaac-G1-BallTouchV8-Play-v0": ("ball_touch_env_cfg:BallTouchV8EnvCfg_PLAY", "BallTouchPPORunnerCfg"),
     "Isaac-G1-BallTouchV9-v0": ("ball_touch_env_cfg:BallTouchV9EnvCfg", "BallTouchPPORunnerCfg"),
     "Isaac-G1-BallTouchV9-Play-v0": ("ball_touch_env_cfg:BallTouchV9EnvCfg_PLAY", "BallTouchPPORunnerCfg"),
+    # two-layer ball task, stage 1: G1 23-DoF walking skill following velocity commands
+    "Isaac-G1-23-Walk-v0": ("walk_env_cfg:G1WalkEnvCfg", "G1WalkPPORunnerCfg"),
+    "Isaac-G1-23-Walk-Play-v0": ("walk_env_cfg:G1WalkEnvCfg_PLAY", "G1WalkPPORunnerCfg"),
 }
 
 
