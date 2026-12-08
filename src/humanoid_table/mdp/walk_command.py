@@ -22,12 +22,16 @@ class GaitVelocityCommand(UniformVelocityCommand):
         self.stand_mode = torch.ones(self.num_envs, dtype=torch.bool, device=self.device)
         """balance_first: True once a robot with a zero command has slowed down (stand rewards on, clock off)."""
         self.metrics["stand_mode"] = torch.zeros(self.num_envs, device=self.device)
+        self._win = max(1, int(round(self.cfg.settle_window / env.step_dt)))
+        self._vel_hist = torch.zeros(self.num_envs, self._win, 3, device=self.device)
+        self._vel_i = 0
 
     def _slew(self) -> bool:
         return self.cfg.max_lin_rate > 0.0 or self.cfg.max_ang_rate > 0.0
 
     def reset(self, env_ids=None):
         self.stand_mode[slice(None) if env_ids is None else env_ids] = True  # a new episode starts at rest
+        self._vel_hist[slice(None) if env_ids is None else env_ids] = 0.0
         if self._slew():  # a new episode starts at rest: the command ramps up from zero
             self.vel_command_b[slice(None) if env_ids is None else env_ids] = 0.0
         return super().reset(env_ids)
@@ -72,8 +76,12 @@ class GaitVelocityCommand(UniformVelocityCommand):
         return legs < self.cfg.stance_frac
 
     def _update_stand_mode(self):
-        v = torch.linalg.norm(self.robot.data.root_lin_vel_b.torch[:, :2], dim=1)
-        w = self.robot.data.root_ang_vel_b.torch[:, 2].abs()
+        now = torch.cat([self.robot.data.root_lin_vel_b.torch[:, :2], self.robot.data.root_ang_vel_b.torch[:, 2:3]], 1)
+        self._vel_hist[:, self._vel_i] = now
+        self._vel_i = (self._vel_i + 1) % self._win
+        mean = self._vel_hist.mean(dim=1)  # window mean (instantaneous when the window is one step)
+        v = torch.linalg.norm(mean[:, :2], dim=1)
+        w = mean[:, 2].abs()
         slow = (v < self.cfg.settle_lin) & (w < self.cfg.settle_ang)
         fast = (v > 2.0 * self.cfg.settle_lin) | (w > 2.0 * self.cfg.settle_ang)
         cmd_mv = self.cmd_moving()

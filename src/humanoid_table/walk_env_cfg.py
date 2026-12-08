@@ -449,3 +449,23 @@ class G1Walk6EnvCfg_PLAY(G1Walk2EnvCfg_PLAY):
         self.commands.base_velocity.balance_first = True
         self.commands.base_velocity.settle_lin = 0.2
         self.commands.base_velocity.settle_ang = 0.3
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# walk6b: walk6 (stopped at it 8400) balanced well (0.1 % falls) but only ~10 % of the robots with a zero command
+# ever reached stand mode: stepping in place sways the pelvis above 0.2 m/s at times, so the instantaneous speed
+# never counted as slow and the robot kept stepping. The speeds are now judged on their mean over one gait period
+# (0.8 s). Fine-tunes walk6 model_8400; everything else as walk6.
+# ---------------------------------------------------------------------------------------------------------------
+@configclass
+class G1Walk6bEnvCfg(G1Walk6EnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        self.commands.base_velocity.settle_window = 0.8
+
+
+@configclass
+class G1Walk6bEnvCfg_PLAY(G1Walk6EnvCfg_PLAY):
+    def __post_init__(self):
+        super().__post_init__()
+        self.commands.base_velocity.settle_window = 0.8

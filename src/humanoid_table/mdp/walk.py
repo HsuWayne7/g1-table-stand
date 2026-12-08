@@ -46,6 +46,9 @@ class GaitVelocityCommandCfg(UniformVelocityCommandCfg):
     """Measured |v_xy| (m/s) below which a robot with a zero command may start standing."""
     settle_ang: float = 0.3
     """Measured |yaw rate| (rad/s) below which a robot with a zero command may start standing."""
+    settle_window: float = 0.0
+    """balance_first: judge the speeds above on their mean over this many seconds (0 = instantaneous). Stepping in
+    place sways the pelvis above 0.2 m/s at times, so instantaneous speed never settled (walk6)."""
 
 
 def _cmd(env: ManagerBasedRLEnv, command_name: str) -> GaitVelocityCommand:
