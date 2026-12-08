@@ -32,6 +32,12 @@ class GaitVelocityCommandCfg(UniformVelocityCommandCfg):
     """|v_xy| command above this (m/s) = walk (clock runs)."""
     move_ang_threshold: float = 0.2
     """|yaw rate| command above this (rad/s) = walk (turn in place with steps)."""
+    rel_turn_envs: float = 0.0
+    """Share of resampled commands that turn in place: vx = vy = 0, |wz| uniform in [move_ang_threshold, max]."""
+    max_lin_rate: float = 0.0
+    """If > 0: the command moves toward the sampled target at most this fast (m/s per s); 0 = jumps at once."""
+    max_ang_rate: float = 0.0
+    """If > 0: the same for the yaw rate (rad/s per s)."""
 
 
 def _cmd(env: ManagerBasedRLEnv, command_name: str) -> GaitVelocityCommand:
@@ -134,3 +140,31 @@ def vel_cmd_levels(
                     lo, hi = getattr(rng, k)
                     setattr(rng, k, (max(lo - step, lim[0]), min(hi + step, lim[1])))
     return torch.tensor(rng.lin_vel_x[1], device=env.device)
+
+
+# ====================================================================== walk5: yaw curriculum per second alive
+def yaw_cmd_levels(
+    env: ManagerBasedRLEnv,
+    env_ids,
+    command_name: str,
+    ang_term: str,
+    ang_limit: tuple[float, float],
+    step: float = 0.1,
+    promote: float = 0.8,
+    min_alive_s: float = 2.0,
+) -> torch.Tensor:
+    """Widen the yaw-rate command range by ``step`` (up to ``ang_limit``) once per episode length, when the reset
+    envs earned on average more than ``promote`` x weight of the yaw tracking reward per second ALIVE (walk2's
+    per-episode sum / 20 s was cut by falls and never promoted). Envs alive less than ``min_alive_s`` are ignored.
+    Returns the current max yaw-rate command."""
+    rng = _cmd(env, command_name).cfg.ranges
+    if env.common_step_counter % env.max_episode_length == 0 and len(env_ids) > 0:
+        rm = env.reward_manager
+        alive_s = env.episode_length_buf[env_ids].float() * env.step_dt
+        ok = alive_s >= min_alive_s
+        if ok.any():
+            per_s = (rm._episode_sums[ang_term][env_ids][ok] / alive_s[ok]).mean()
+            if per_s > promote * rm.get_term_cfg(ang_term).weight:
+                lo, hi = rng.ang_vel_z
+                rng.ang_vel_z = (max(lo - step, ang_limit[0]), min(hi + step, ang_limit[1]))
+    return torch.tensor(rng.ang_vel_z[1], device=env.device)

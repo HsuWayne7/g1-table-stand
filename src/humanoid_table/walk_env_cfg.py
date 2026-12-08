@@ -372,3 +372,35 @@ class G1Walk4EnvCfg(G1Walk3EnvCfg):
 @configclass
 class G1Walk4EnvCfg_PLAY(G1Walk2EnvCfg_PLAY):
     pass
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# walk5: fine-tune walk2b model_5100 to turn in place. walk3 / walk4 (full yaw range at once, commands every
+# 2-5 s, more standing) broke within 300 it for an unknown reason, so walk2's settings are kept (commands every
+# 10 s, 10 % stand) and only these change:
+#   * yaw curriculum judged per second alive (walk2's per-episode sum was cut by falls): +-0.3 -> up to +-1.0
+#   * 20 % of commands turn in place (vx = vy = 0, |wz| >= 0.2 so the gait clock runs)
+#   * hip yaw deviation -1.0 -> -0.2 (hip roll stays -1.0)
+# ---------------------------------------------------------------------------------------------------------------
+@configclass
+class G1Walk5EnvCfg(G1Walk2EnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        c = self.commands.base_velocity
+        c.ranges.lin_vel_x, c.ranges.lin_vel_y = WALK2_VX, WALK2_VY
+        c.ranges.ang_vel_z = (-0.3, 0.3)
+        c.rel_turn_envs = 0.20
+        self.curriculum.cmd_levels = None
+        self.curriculum.yaw_levels = CurrTerm(
+            func=W.yaw_cmd_levels,
+            params={"command_name": "base_velocity", "ang_term": "track_ang_vel_z", "ang_limit": WALK2_WZ},
+        )
+        self.rewards.joint_deviation_legs.params["asset_cfg"] = SceneEntityCfg("robot", joint_names=[".*_hip_roll_joint"])
+        self.rewards.joint_deviation_hip_yaw = RewTerm(
+            func=mdp.joint_deviation_l1, weight=-0.2, params={"asset_cfg": SceneEntityCfg("robot", joint_names=[".*_hip_yaw_joint"])}
+        )
+
+
+@configclass
+class G1Walk5EnvCfg_PLAY(G1Walk2EnvCfg_PLAY):
+    pass
