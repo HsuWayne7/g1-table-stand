@@ -20,7 +20,7 @@ from isaaclab.app import AppLauncher
 
 parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 parser.add_argument("--policy", required=True, help="exported TorchScript policy (exported/policy.pt)")
-parser.add_argument("--cfg", default="G1Walk5EnvCfg_PLAY", help="env cfg class in humanoid_table.walk_env_cfg")
+parser.add_argument("--cfg", default="G1Walk5EnvCfg_PLAY", help="env cfg class in humanoid_table.walk_env_cfg or walk29_env_cfg")
 AppLauncher.add_app_launcher_args(parser)
 args = parser.parse_args()
 app_launcher = AppLauncher(args)
@@ -31,9 +31,10 @@ import omni.appwindow  # noqa: E402
 import torch  # noqa: E402
 from isaaclab.envs import ManagerBasedRLEnv  # noqa: E402
 
+from humanoid_table import walk29_env_cfg as C29  # noqa: E402
 from humanoid_table import walk_env_cfg as C  # noqa: E402
 
-cfg = getattr(C, args.cfg)()
+cfg = getattr(C29 if hasattr(C29, args.cfg) else C, args.cfg)()
 cfg.scene.num_envs = 1
 cfg.episode_length_s = 1.0e5
 cfg.commands.base_velocity.resampling_time_range = (1.0e6, 1.0e6)
