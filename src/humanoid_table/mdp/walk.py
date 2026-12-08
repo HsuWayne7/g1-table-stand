@@ -184,3 +184,47 @@ def yaw_cmd_levels(
                 lo, hi = rng.ang_vel_z
                 rng.ang_vel_z = (max(lo - step, ang_limit[0]), min(hi + step, ang_limit[1]))
     return torch.tensor(rng.ang_vel_z[1], device=env.device)
+
+
+# ====================================================================== walk29: Unitree's own reward / curriculum
+def unitree_feet_gait(
+    env: ManagerBasedRLEnv,
+    period: float,
+    offset: list[float],
+    sensor_cfg: SceneEntityCfg,
+    threshold: float = 0.5,
+    command_name: str | None = None,
+) -> torch.Tensor:
+    """Unitree's feet_gait (unitree_rl_lab tasks/locomotion/mdp/rewards.py): global phase from the episode time; per
+    foot +1 when (phase < threshold) == in contact; only while |command| > 0.1. The policy does not see the phase."""
+    contact = env.scene.sensors[sensor_cfg.name].data.current_contact_time.torch[:, sensor_cfg.body_ids] > 0
+    global_phase = ((env.episode_length_buf * env.step_dt) % period / period).unsqueeze(1)
+    reward = torch.zeros(env.num_envs, device=env.device)
+    for i, off in enumerate(offset):
+        stance = ((global_phase + off) % 1.0)[:, 0] < threshold
+        reward += (~(stance ^ contact[:, i])).float()
+    if command_name is not None:
+        cmd = env.command_manager.get_command(command_name)
+        reward *= torch.norm(cmd[:, :2], dim=1) + torch.abs(cmd[:, 2]) > 0.1
+    return reward
+
+
+def unitree_lin_vel_cmd_levels(
+    env: ManagerBasedRLEnv,
+    env_ids,
+    reward_term_name: str = "track_lin_vel_xy",
+    command_name: str = "base_velocity",
+    lin_x_limit: tuple[float, float] = (-0.5, 1.0),
+    lin_y_limit: tuple[float, float] = (-0.3, 0.3),
+) -> torch.Tensor:
+    """Unitree's lin_vel_cmd_levels: once per episode length, if the mean episode tracking reward of the reset envs
+    is above 0.8 x its weight, widen lin_vel_x and lin_vel_y by 0.1 on both sides, up to the limits."""
+    rng = env.command_manager.get_term(command_name).cfg.ranges
+    rm = env.reward_manager
+    reward = torch.mean(rm._episode_sums[reward_term_name][env_ids]) / env.max_episode_length_s
+    if env.common_step_counter % env.max_episode_length == 0:
+        if reward > rm.get_term_cfg(reward_term_name).weight * 0.8:
+            for k, lim in (("lin_vel_x", lin_x_limit), ("lin_vel_y", lin_y_limit)):
+                lo, hi = getattr(rng, k)
+                setattr(rng, k, (max(lo - 0.1, lim[0]), min(hi + 0.1, lim[1])))
+    return torch.tensor(rng.lin_vel_x[1], device=env.device)

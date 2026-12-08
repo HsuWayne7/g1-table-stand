@@ -147,3 +147,20 @@ class G1Walk2PPORunnerCfg(G1WalkPPORunnerCfg):
         self.actor.hidden_dims = [512, 256, 128]
         self.critic.hidden_dims = [512, 256, 128]
         self.algorithm.entropy_coef = 0.01
+
+
+@configclass
+class G1Walk29PPORunnerCfg(TableStandPPORunnerCfg):
+    """Unitree's BasePPORunnerCfg (unitree_rl_lab tasks/locomotion/agents/rsl_rl_ppo_cfg.py): 24 steps, 512-256-128
+    elu, init std 1.0, entropy 0.01, lr 1e-3 adaptive (kl 0.01), 5 epochs x 4 mini-batches, gamma 0.99, lam 0.95.
+    Unitree runs 50000 iterations; we stop earlier."""
+
+    max_iterations = 6000
+    save_interval = 100
+    experiment_name = "g1_29_walk"
+
+    def __post_init__(self):
+        super().__post_init__()
+        self.actor.hidden_dims = [512, 256, 128]
+        self.critic.hidden_dims = [512, 256, 128]
+        self.algorithm.entropy_coef = 0.01

@@ -1105,6 +1105,29 @@
   - 真機有 Passive / FixStand / Velocity 三種模式；姿勢歪超過 1 rad 會切回 Passive。
 - Isaac Lab 內建的 `G1_29DOF_CFG` 是給拿東西任務用的（DCMotor，沒開接觸感測），不是 Unitree 的走路設定。
 
+### walk29a（G1 29 DoF 從頭訓練，完全照 Unitree 官方 `Unitree-G1-29dof-Velocity`，2026-12-08，`g1_29_walk/run_walk29a.sh`）
+- 使用者要我從第 1 步直接跑到第 5 步，中間不用再確認：
+  1. 轉檔
+  2. 照官方設定馬達
+  3. 照抄官方訓練設定，從頭練
+  4. 用鍵盤控制測試
+  5. 一次加一項我們自己的需求（1.5 m/s、轉身、慢慢停下）
+- 轉檔：用 `convert_g1_23dof.py --urdf g1_29dof.urdf --out assets/g1_29dof`，30 個部位都加了接觸回報。
+- 模型檢查：
+  - 29 個關節的角度限制和 URDF 全部一樣，總重 35.12 kg。
+  - 馬達剛度和阻尼照 Unitree。
+  - 最大力量照 Unitree：踝和腰 roll / pitch 是 25 Nm（URDF 寫 35），髖 roll 是 139 Nm（URDF 寫 88）。
+  - 只用 PD、不用 policy 時會倒，跟 23 DoF 一樣。
+- 環境 `walk29_env_cfg.py`：照 Unitree 的 velocity_env_cfg、rewards、curriculums、PPO 逐項抄。只有兩處不同：
+  - 地形用平面（Unitree 的地形產生器也只有一種平地）。
+  - 沒有 height scanner（Unitree 定義了但沒用到）。
+- 接觸感測器用 Unitree 的路徑 `Robot/.*`，在環境裡可以正常找到全部 30 個部位（單獨建 scene 時會失敗，原因是 clone plan 的解析方式不同）。
+- 測試：
+  - 輸入 96 × 5 = 480，動作 29 個。
+  - 關節順序跟 Unitree 部署檔的 default_joint_pos 順序一致。
+  - 節拍 / 腳滑只看兩腳；「非腳部碰地」看 26 個部位。
+- 每 it 2.95 s，6000 it 約 4.9 小時（Unitree 自己跑 50000 it）。
+
 ## 教訓
 - 不要只看訓練紀錄的平均值，要用固定起點的診斷來確認。
 - 300 次迭代不夠判斷好壞，G1 大約要 500 次以上才會穩定走路。
