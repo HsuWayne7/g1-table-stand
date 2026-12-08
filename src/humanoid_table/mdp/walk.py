@@ -62,11 +62,16 @@ def walk_gait_clock(env: ManagerBasedRLEnv, command_name: str) -> torch.Tensor:
     return torch.stack([torch.sin(a), torch.cos(a)], dim=1) * t.moving().unsqueeze(1)
 
 
-def walk_gait_contact(env: ManagerBasedRLEnv, command_name: str, sensor_cfg: SceneEntityCfg) -> torch.Tensor:
-    """Number of feet (0..2) whose contact matches the clock, only while walking. Left foot first in sensor_cfg."""
+def walk_gait_contact(
+    env: ManagerBasedRLEnv, command_name: str, sensor_cfg: SceneEntityCfg, only_when_commanded: bool = False
+) -> torch.Tensor:
+    """Number of feet (0..2) whose contact matches the clock, only while walking. Left foot first in sensor_cfg.
+    only_when_commanded: also require that the command asks for motion, so stepping after a zero command (balance
+    first) earns nothing and standing is the only way to earn more (walk6b kept stepping to avoid stand mode)."""
     t = _cmd(env, command_name)
     contact = env.scene.sensors[sensor_cfg.name].data.current_contact_time.torch[:, sensor_cfg.body_ids] > 0.0
-    return (contact == t.gait_stance()).float().sum(dim=1) * t.moving()
+    on = t.moving() & t.cmd_moving() if only_when_commanded else t.moving()
+    return (contact == t.gait_stance()).float().sum(dim=1) * on
 
 
 def walk_swing_height(

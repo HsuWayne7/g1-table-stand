@@ -469,3 +469,17 @@ class G1Walk6bEnvCfg_PLAY(G1Walk6EnvCfg_PLAY):
     def __post_init__(self):
         super().__post_init__()
         self.commands.base_velocity.settle_window = 0.8
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# walk6c: walk6b (stopped at it 8700) still almost never stood (0-3 % of the ~16 % zero commands) and its stand
+# rewards kept falling: stepping after a zero command earned the gait reward (+0.5) and avoided the stand penalties,
+# so it kept its mean speed above 0.2 m/s. The gait reward now needs a commanded motion: after a zero command the
+# clock still runs (it may step to keep balance) but stepping earns nothing; standing (+0.25 both feet) is the only
+# extra reward. Fine-tunes walk6b model_8700; everything else as walk6b.
+# ---------------------------------------------------------------------------------------------------------------
+@configclass
+class G1Walk6cEnvCfg(G1Walk6bEnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        self.rewards.gait.params["only_when_commanded"] = True
