@@ -61,6 +61,8 @@ class Keys:
         self._sub = self._input.subscribe_to_keyboard_events(self._kb, self._on)
 
     def _on(self, e, *a, **k):
+        if e.type not in (carb.input.KeyboardEventType.KEY_PRESS, carb.input.KeyboardEventType.KEY_RELEASE):
+            return True  # CHAR / KEY_REPEAT events: e.input is a plain string
         n = e.input.name
         if e.type == carb.input.KeyboardEventType.KEY_PRESS:
             self.down.add(n)
