@@ -404,3 +404,16 @@ class G1Walk5EnvCfg(G1Walk2EnvCfg):
 @configclass
 class G1Walk5EnvCfg_PLAY(G1Walk2EnvCfg_PLAY):
     pass
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# walk5b: fine-tune walk5 (model_6599). walk5 was stable but turned only 0.25 rad/s at a 1.0 command and the yaw
+# curriculum stayed at +-0.3: with std 0.5 not turning at a 0.3 command still earns 70 % of the yaw reward.
+# Only the yaw tracking reward changes: std 0.5 -> 0.25 (not turning at 0.3 earns 24 %), weight 0.5 -> 1.0.
+# ---------------------------------------------------------------------------------------------------------------
+@configclass
+class G1Walk5bEnvCfg(G1Walk5EnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        self.rewards.track_ang_vel_z.weight = 1.0
+        self.rewards.track_ang_vel_z.params["std"] = 0.25
