@@ -38,6 +38,14 @@ class GaitVelocityCommandCfg(UniformVelocityCommandCfg):
     """If > 0: the command moves toward the sampled target at most this fast (m/s per s); 0 = jumps at once."""
     max_ang_rate: float = 0.0
     """If > 0: the same for the yaw rate (rad/s per s)."""
+    balance_first: bool = False
+    """If True, a zero command does not stop the gait at once: the robot counts as walking (gait clock and gait
+    rewards on, stand rewards off) until its measured speed is below settle_lin / settle_ang; it then stands until
+    the command asks for motion again or it is pushed above 2 x those speeds."""
+    settle_lin: float = 0.2
+    """Measured |v_xy| (m/s) below which a robot with a zero command may start standing."""
+    settle_ang: float = 0.3
+    """Measured |yaw rate| (rad/s) below which a robot with a zero command may start standing."""
 
 
 def _cmd(env: ManagerBasedRLEnv, command_name: str) -> GaitVelocityCommand:

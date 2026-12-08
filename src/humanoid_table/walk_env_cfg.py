@@ -417,3 +417,35 @@ class G1Walk5bEnvCfg(G1Walk5EnvCfg):
         super().__post_init__()
         self.rewards.track_ang_vel_z.weight = 1.0
         self.rewards.track_ang_vel_z.params["std"] = 0.25
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# walk6: balance first. walk5b falls forward (both hip pitches flex) 0.4 s after the command drops from 1.0 m/s to
+# zero: the gait clock stopped and the stand rewards (both feet down, no motion, default pose) started at once while
+# the body still moved at 1 m/s. User's rule: on key release keep balance first, plant both feet only after that.
+#   * balance_first: after a zero command the gait clock and gait rewards keep running and the stand rewards stay
+#     off until the measured speed is below 0.2 m/s and 0.3 rad/s
+#   * termination penalty -200
+#   * commands every 5-10 s, 20 % zero (sudden, no ramp), so stops from motion happen more often
+# Fine-tunes walk5b (model_8099); everything else as walk5b.
+# ---------------------------------------------------------------------------------------------------------------
+@configclass
+class G1Walk6EnvCfg(G1Walk5bEnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        c = self.commands.base_velocity
+        c.balance_first = True
+        c.settle_lin = 0.2
+        c.settle_ang = 0.3
+        c.resampling_time_range = (5.0, 10.0)
+        c.rel_standing_envs = 0.20
+        self.rewards.termination_penalty = RewTerm(func=mdp.is_terminated, weight=-200.0)
+
+
+@configclass
+class G1Walk6EnvCfg_PLAY(G1Walk2EnvCfg_PLAY):
+    def __post_init__(self):
+        super().__post_init__()
+        self.commands.base_velocity.balance_first = True
+        self.commands.base_velocity.settle_lin = 0.2
+        self.commands.base_velocity.settle_ang = 0.3

@@ -19,11 +19,15 @@ class GaitVelocityCommand(UniformVelocityCommand):
         self.metrics["moving_cmd"] = torch.zeros(self.num_envs, device=self.device)
         self.target_b = torch.zeros(self.num_envs, 3, device=self.device)
         """Sampled command; with max_lin_rate / max_ang_rate > 0 the command moves toward it gradually."""
+        self.stand_mode = torch.ones(self.num_envs, dtype=torch.bool, device=self.device)
+        """balance_first: True once a robot with a zero command has slowed down (stand rewards on, clock off)."""
+        self.metrics["stand_mode"] = torch.zeros(self.num_envs, device=self.device)
 
     def _slew(self) -> bool:
         return self.cfg.max_lin_rate > 0.0 or self.cfg.max_ang_rate > 0.0
 
     def reset(self, env_ids=None):
+        self.stand_mode[slice(None) if env_ids is None else env_ids] = True  # a new episode starts at rest
         if self._slew():  # a new episode starts at rest: the command ramps up from zero
             self.vel_command_b[slice(None) if env_ids is None else env_ids] = 0.0
         return super().reset(env_ids)
@@ -49,7 +53,14 @@ class GaitVelocityCommand(UniformVelocityCommand):
             self.vel_command_b[env_ids] = current
 
     def moving(self) -> torch.Tensor:
-        """(N,) bool: the command asks for motion (clock running)."""
+        """(N,) bool: walking (clock running, gait rewards on, stand rewards off). Normally: the command asks for
+        motion. With balance_first: not yet in stand mode (see _update_stand_mode)."""
+        if self.cfg.balance_first:
+            return ~self.stand_mode
+        return self.cmd_moving()
+
+    def cmd_moving(self) -> torch.Tensor:
+        """(N,) bool: the command asks for motion."""
         c = self.vel_command_b
         return (torch.linalg.norm(c[:, :2], dim=1) > self.cfg.move_lin_threshold) | (
             c[:, 2].abs() > self.cfg.move_ang_threshold
@@ -60,7 +71,24 @@ class GaitVelocityCommand(UniformVelocityCommand):
         legs = torch.stack([self.gait_phase, (self.gait_phase + 0.5) % 1.0], dim=1)
         return legs < self.cfg.stance_frac
 
+    def _update_stand_mode(self):
+        v = torch.linalg.norm(self.robot.data.root_lin_vel_b.torch[:, :2], dim=1)
+        w = self.robot.data.root_ang_vel_b.torch[:, 2].abs()
+        slow = (v < self.cfg.settle_lin) & (w < self.cfg.settle_ang)
+        fast = (v > 2.0 * self.cfg.settle_lin) | (w > 2.0 * self.cfg.settle_ang)
+        cmd_mv = self.cmd_moving()
+        self.stand_mode = ~cmd_mv & (slow | (self.stand_mode & ~fast))
+
     def _update_command(self):
+        self._update_command_inner()
+        if self.cfg.balance_first:
+            self._update_stand_mode()
+        mv = self.moving()
+        self.gait_phase = torch.where(
+            mv, (self.gait_phase + self._env.step_dt / self.cfg.gait_period) % 1.0, torch.zeros_like(self.gait_phase)
+        )
+
+    def _update_command_inner(self):
         if self._slew():
             tgt = self.target_b.clone()
             tgt[self.is_standing_env] = 0.0
@@ -72,11 +100,8 @@ class GaitVelocityCommand(UniformVelocityCommand):
                 self.vel_command_b[:, sl] += d
         else:
             super()._update_command()
-        mv = self.moving()
-        self.gait_phase = torch.where(
-            mv, (self.gait_phase + self._env.step_dt / self.cfg.gait_period) % 1.0, torch.zeros_like(self.gait_phase)
-        )
 
     def _update_metrics(self):
         super()._update_metrics()
-        self.metrics["moving_cmd"] = self.moving().float()
+        self.metrics["moving_cmd"] = self.cmd_moving().float()
+        self.metrics["stand_mode"] = self.stand_mode.float()
