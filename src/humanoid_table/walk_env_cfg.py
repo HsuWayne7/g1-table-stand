@@ -348,3 +348,27 @@ class G1Walk3EnvCfg(G1Walk2EnvCfg):
 @configclass
 class G1Walk3EnvCfg_PLAY(G1Walk2EnvCfg_PLAY):
     pass
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# walk4: walk3 failed (falls on purpose on a zero command, no termination penalty; still no turning). Fine-tune
+# walk2b model_5100 again with walk3's commands (full ranges, every 2-5 s) and:
+#   * termination penalty -200 (as Isaac Lab's G1 rough task), so falling never beats the stand penalties
+#   * hip yaw deviation -1.0 -> -0.1 (turning on the spot needs hip yaw); hip roll stays -1.0
+#   * 20 % zero commands
+# ---------------------------------------------------------------------------------------------------------------
+@configclass
+class G1Walk4EnvCfg(G1Walk3EnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        self.commands.base_velocity.rel_standing_envs = 0.20
+        self.rewards.termination_penalty = RewTerm(func=mdp.is_terminated, weight=-200.0)
+        self.rewards.joint_deviation_legs.params["asset_cfg"] = SceneEntityCfg("robot", joint_names=[".*_hip_roll_joint"])
+        self.rewards.joint_deviation_hip_yaw = RewTerm(
+            func=mdp.joint_deviation_l1, weight=-0.1, params={"asset_cfg": SceneEntityCfg("robot", joint_names=[".*_hip_yaw_joint"])}
+        )
+
+
+@configclass
+class G1Walk4EnvCfg_PLAY(G1Walk2EnvCfg_PLAY):
+    pass
