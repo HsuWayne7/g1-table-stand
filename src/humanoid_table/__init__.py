@@ -184,6 +184,8 @@ _TASKS = {
     # G1 29-DoF from scratch (2026-12-08): walk29a = Unitree-G1-29dof-Velocity as published
     "Isaac-G1-29-Walk-v0": ("walk29_env_cfg:G1Walk29EnvCfg", "G1Walk29PPORunnerCfg"),
     "Isaac-G1-29-Walk-Play-v0": ("walk29_env_cfg:G1Walk29EnvCfg_PLAY", "G1Walk29PPORunnerCfg"),
+    "Isaac-G1-29-Walk-b-v0": ("walk29_env_cfg:G1Walk29bEnvCfg", "G1Walk29PPORunnerCfg"),
+    "Isaac-G1-29-Walk-b-Play-v0": ("walk29_env_cfg:G1Walk29bEnvCfg_PLAY", "G1Walk29PPORunnerCfg"),
 }
 
 

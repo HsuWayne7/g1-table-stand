@@ -270,3 +270,28 @@ class G1Walk29EnvCfg_PLAY(G1Walk29EnvCfg):
         self.curriculum.lin_vel_cmd_levels = None
         r = self.commands.base_velocity.ranges
         r.lin_vel_x, r.lin_vel_y, r.ang_vel_z = UNITREE_VX, UNITREE_VY, UNITREE_WZ
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Step 5, one change at a time, each fine-tuning the previous model.
+# walk29b: forward speed up to 1.5 m/s. walk29a reached Unitree's limit vx 1.0 at it ~5500 (0.3 % falls, stops from
+# 1.0 m/s without falling). The ranges start where walk29a ended (vx -0.5..1.0, vy +-0.3) and the same curriculum
+# widens vx up to 1.5. Yaw stays at Unitree's +-0.1 (turning is the next step).
+# ---------------------------------------------------------------------------------------------------------------
+WALK29B_VX = (-0.5, 1.5)
+
+
+@configclass
+class G1Walk29bEnvCfg(G1Walk29EnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        r = self.commands.base_velocity.ranges
+        r.lin_vel_x, r.lin_vel_y = UNITREE_VX, UNITREE_VY
+        self.curriculum.lin_vel_cmd_levels.params["lin_x_limit"] = WALK29B_VX
+
+
+@configclass
+class G1Walk29bEnvCfg_PLAY(G1Walk29EnvCfg_PLAY):
+    def __post_init__(self):
+        super().__post_init__()
+        self.commands.base_velocity.ranges.lin_vel_x = WALK29B_VX
