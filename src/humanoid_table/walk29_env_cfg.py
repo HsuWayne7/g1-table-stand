@@ -341,3 +341,20 @@ class G1Walk29dEnvCfg(G1Walk29cEnvCfg):
 
 
 G1Walk29dEnvCfg_PLAY = G1Walk29cEnvCfg_PLAY
+
+
+# walk29e: walk29d turns at 1.0 rad/s but is too slow on small commands (turn 0.5 -> 0.3, 0.2 -> 0; side-step 0.3 ->
+# 0.1..0.17). With Unitree's tracking std 0.5 a 0.2 error still pays exp(-0.04/0.25) = 85 %. Fine-tune walk29d with a
+# stricter std 0.25 for both tracking terms (0.2 error -> 53 %). Nothing else changes.
+@configclass
+class G1Walk29eEnvCfg(G1Walk29dEnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        self.rewards.track_lin_vel_xy.params["std"] = 0.25
+        self.rewards.track_ang_vel_z.params["std"] = 0.25
+        # the stricter std lowers the tracking score, so the curriculum (widen at > 80 %) could not regrow vx from
+        # 1.0 to 1.5: start at the full range walk29b/c/d reached
+        self.commands.base_velocity.ranges.lin_vel_x = WALK29B_VX
+
+
+G1Walk29eEnvCfg_PLAY = G1Walk29dEnvCfg_PLAY
