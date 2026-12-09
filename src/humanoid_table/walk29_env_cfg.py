@@ -358,3 +358,17 @@ class G1Walk29eEnvCfg(G1Walk29dEnvCfg):
 
 
 G1Walk29eEnvCfg_PLAY = G1Walk29dEnvCfg_PLAY
+
+
+# walk29f: walk29e fixed side-stepping (0.3 -> 0.30 / -0.27) but turning in place got worse (1.0 -> 0.58, 0.5 -> 0;
+# training yaw error 0.33 -> 0.46). With std 0.25 a robot that does not turn gets almost the same (near-zero) yaw
+# reward as one that half-turns, so there is little to climb. Fine-tune walk29e with the yaw std back at 0.5 (linear
+# std stays 0.25).
+@configclass
+class G1Walk29fEnvCfg(G1Walk29eEnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        self.rewards.track_ang_vel_z.params["std"] = 0.5
+
+
+G1Walk29fEnvCfg_PLAY = G1Walk29eEnvCfg_PLAY
