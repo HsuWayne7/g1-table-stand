@@ -295,3 +295,30 @@ class G1Walk29bEnvCfg_PLAY(G1Walk29EnvCfg_PLAY):
     def __post_init__(self):
         super().__post_init__()
         self.commands.base_velocity.ranges.lin_vel_x = WALK29B_VX
+
+
+# walk29c: turning. walk29a/b were trained with Unitree's yaw range +-0.1 only and do not turn in place at all.
+# Fine-tune walk29b: yaw range +-1.0 rad/s at once (no curriculum: walk5's yaw curriculum got stuck at +-0.3) and
+# 20 % of the commands turn in place (vx = vy = 0, |wz| 0.2..1.0). Everything else as walk29b.
+WALK29C_WZ = (-1.0, 1.0)
+
+
+@configclass
+class G1Walk29cEnvCfg(G1Walk29bEnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        old = self.commands.base_velocity
+        self.commands.base_velocity = W.TurnVelocityCommandCfg(
+            asset_name=old.asset_name, resampling_time_range=old.resampling_time_range,
+            rel_standing_envs=old.rel_standing_envs, rel_heading_envs=old.rel_heading_envs,
+            heading_command=old.heading_command, debug_vis=old.debug_vis, ranges=old.ranges,
+            rel_turn_envs=0.2, min_turn=0.2,
+        )
+        self.commands.base_velocity.ranges.ang_vel_z = WALK29C_WZ
+
+
+@configclass
+class G1Walk29cEnvCfg_PLAY(G1Walk29bEnvCfg_PLAY):
+    def __post_init__(self):
+        super().__post_init__()
+        self.commands.base_velocity.ranges.ang_vel_z = WALK29C_WZ

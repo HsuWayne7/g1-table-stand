@@ -228,3 +228,14 @@ def unitree_lin_vel_cmd_levels(
                 lo, hi = getattr(rng, k)
                 setattr(rng, k, (max(lo - 0.1, lim[0]), min(hi + 0.1, lim[1])))
     return torch.tensor(rng.lin_vel_x[1], device=env.device)
+
+
+@configclass
+class TurnVelocityCommandCfg(UniformVelocityCommandCfg):
+    """Unitree's uniform velocity command plus a share of turn-in-place commands (walk29c). The command stays 3 values,
+    so the policy observations do not change."""
+
+    class_type: type | str = "humanoid_table.mdp.walk_command:TurnVelocityCommand"
+    rel_turn_envs: float = 0.2
+    """Share of resampled commands that turn in place: vx = vy = 0, |wz| uniform in [min_turn, ang_vel_z max]."""
+    min_turn: float = 0.2

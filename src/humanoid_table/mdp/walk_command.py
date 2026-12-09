@@ -113,3 +113,21 @@ class GaitVelocityCommand(UniformVelocityCommand):
         super()._update_metrics()
         self.metrics["moving_cmd"] = self.cmd_moving().float()
         self.metrics["stand_mode"] = self.stand_mode.float()
+
+
+class TurnVelocityCommand(UniformVelocityCommand):
+    """UniformVelocityCommand + a share of turn-in-place commands (see TurnVelocityCommandCfg)."""
+
+    def _resample_command(self, env_ids):
+        super()._resample_command(env_ids)
+        env_ids = torch.as_tensor(env_ids, device=self.device, dtype=torch.long)
+        turn = env_ids[torch.rand(len(env_ids), device=self.device) < self.cfg.rel_turn_envs]
+        if len(turn) == 0:
+            return
+        hi = self.cfg.ranges.ang_vel_z[1]
+        mag = torch.empty(len(turn), device=self.device).uniform_(self.cfg.min_turn, hi)
+        sign = torch.where(torch.rand(len(turn), device=self.device) < 0.5, -1.0, 1.0)
+        self.vel_command_b[turn, 0] = 0.0
+        self.vel_command_b[turn, 1] = 0.0
+        self.vel_command_b[turn, 2] = mag * sign
+        self.is_standing_env[turn] = False
