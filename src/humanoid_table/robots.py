@@ -8,11 +8,14 @@ https://github.com/unitreerobotics/unitree_rl_lab/blob/main/source/unitree_rl_la
 (ImplicitActuatorCfg groups by motor type, armature 0.01 everywhere, no friction).
 """
 
+import os
 import isaaclab.sim as sim_utils
 from isaaclab.actuators import ImplicitActuatorCfg
 from isaaclab.assets import ArticulationCfg
 
-G1_23DOF_USD = "/home/wayne/hunanoid_ws/assets/g1_23dof/g1_23dof_1/g1_23dof.usda"  # with contact reporters on all links
+# workspace root found from this file, so renaming the workspace folder does not break the paths
+_WS = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+G1_23DOF_USD = os.path.join(_WS, "assets/g1_23dof/g1_23dof_1/g1_23dof.usda")  # with contact reporters on all links
 
 D435_OFFSET_POS = (0.0576235, 0.01753, 0.41987)
 """D435 mount in the torso_link frame (URDF d435_joint)."""
@@ -106,7 +109,7 @@ G1_23_TORSO_PRIM = G1_23_ROOT + "/torso_link"
 # (assets/robots/unitree.py): ImplicitActuatorCfg by motor type, armature 0.01, self collisions on, solver 8 / 4,
 # soft joint limit factor 0.9 (inherited there from UnitreeArticulationCfg).
 # ===============================================================================================================
-G1_29DOF_USD = "/home/wayne/hunanoid_ws/assets/g1_29dof/g1_29dof/g1_29dof.usda"
+G1_29DOF_USD = os.path.join(_WS, "assets/g1_29dof/g1_29dof/g1_29dof.usda")
 
 G1_29DOF_CFG = ArticulationCfg(
     spawn=sim_utils.UsdFileCfg(
