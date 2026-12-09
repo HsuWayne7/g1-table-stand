@@ -322,3 +322,22 @@ class G1Walk29cEnvCfg_PLAY(G1Walk29bEnvCfg_PLAY):
     def __post_init__(self):
         super().__post_init__()
         self.commands.base_velocity.ranges.ang_vel_z = WALK29C_WZ
+
+
+# walk29d: walk29c (yaw +-1.0, 20 % turn in place) still did not turn at all (0.0 rad/s at commands 0.2..1.0). Turning
+# in place needs the hip yaw joints, and Unitree's joint_deviation_legs (-1.0) punishes hip yaw as hard as hip roll,
+# while the yaw tracking reward (0.5) gains little. Fine-tune walk29c: hip yaw deviation -1.0 -> -0.2 in its own term
+# (hip roll keeps -1.0), yaw tracking weight 0.5 -> 1.0 (same as linear tracking).
+@configclass
+class G1Walk29dEnvCfg(G1Walk29cEnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        self.rewards.joint_deviation_legs.params["asset_cfg"] = SceneEntityCfg("robot", joint_names=[".*_hip_roll_joint"])
+        self.rewards.joint_deviation_hip_yaw = RewTerm(
+            func=mdp.joint_deviation_l1, weight=-0.2,
+            params={"asset_cfg": SceneEntityCfg("robot", joint_names=[".*_hip_yaw_joint"])},
+        )
+        self.rewards.track_ang_vel_z.weight = 1.0
+
+
+G1Walk29dEnvCfg_PLAY = G1Walk29cEnvCfg_PLAY
