@@ -372,3 +372,16 @@ class G1Walk29fEnvCfg(G1Walk29eEnvCfg):
 
 
 G1Walk29fEnvCfg_PLAY = G1Walk29eEnvCfg_PLAY
+
+
+# walk29g: walk29f is the best so far but drifts +0.10..0.15 rad/s when walking straight and over-turns while walking
+# (0.2 -> 0.33). A 0.15 yaw error still pays 91 % with std 0.5. Fine-tune walk29f with the yaw std between walk29e
+# (0.25, turning collapsed) and walk29f (0.5): 0.35 (0.15 error -> 83 %, 0.5 error -> 13 %).
+@configclass
+class G1Walk29gEnvCfg(G1Walk29fEnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        self.rewards.track_ang_vel_z.params["std"] = 0.35
+
+
+G1Walk29gEnvCfg_PLAY = G1Walk29fEnvCfg_PLAY

@@ -194,6 +194,8 @@ _TASKS = {
     "Isaac-G1-29-Walk-e-Play-v0": ("walk29_env_cfg:G1Walk29eEnvCfg_PLAY", "G1Walk29PPORunnerCfg"),
     "Isaac-G1-29-Walk-f-v0": ("walk29_env_cfg:G1Walk29fEnvCfg", "G1Walk29PPORunnerCfg"),
     "Isaac-G1-29-Walk-f-Play-v0": ("walk29_env_cfg:G1Walk29fEnvCfg_PLAY", "G1Walk29PPORunnerCfg"),
+    "Isaac-G1-29-Walk-g-v0": ("walk29_env_cfg:G1Walk29gEnvCfg", "G1Walk29PPORunnerCfg"),
+    "Isaac-G1-29-Walk-g-Play-v0": ("walk29_env_cfg:G1Walk29gEnvCfg_PLAY", "G1Walk29PPORunnerCfg"),
 }
 
 
