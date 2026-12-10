@@ -164,3 +164,18 @@ class G1Walk29PPORunnerCfg(TableStandPPORunnerCfg):
         self.actor.hidden_dims = [512, 256, 128]
         self.critic.hidden_dims = [512, 256, 128]
         self.algorithm.entropy_coef = 0.01
+
+
+@configclass
+class G1Walk29SymPPORunnerCfg(G1Walk29PPORunnerCfg):
+    """G1Walk29PPORunnerCfg + left-right mirror data augmentation (walk29h, to remove the straight-walk drift)."""
+
+    def __post_init__(self):
+        super().__post_init__()
+        from isaaclab_rl.rsl_rl.symmetry_cfg import RslRlSymmetryCfg
+
+        from ..mdp.symmetry_g1 import compute_symmetric_states
+
+        self.algorithm.symmetry_cfg = RslRlSymmetryCfg(
+            use_data_augmentation=True, data_augmentation_func=compute_symmetric_states
+        )

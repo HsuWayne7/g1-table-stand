@@ -385,3 +385,10 @@ class G1Walk29gEnvCfg(G1Walk29fEnvCfg):
 
 
 G1Walk29gEnvCfg_PLAY = G1Walk29fEnvCfg_PLAY
+
+
+# walk29h: walk29f/g drift when walking straight (wz +0.10..0.15, walk29g also vy -0.06..-0.17) and tuning the yaw std
+# did not fix it. Fine-tune walk29f (the best so far) with left-right mirror data augmentation in PPO
+# (mdp/symmetry_g1.py, runner G1Walk29SymPPORunnerCfg). The env itself is exactly walk29f.
+G1Walk29hEnvCfg = G1Walk29fEnvCfg
+G1Walk29hEnvCfg_PLAY = G1Walk29fEnvCfg_PLAY

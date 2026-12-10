@@ -1243,6 +1243,22 @@
   - 偏轉在各版的變化：walk29d +0.03、walk29e 0.00、walk29f +0.15、walk29g +0.12。
   - 原因**不確定**。只調轉彎 std 沒有用。
 
+- 使用者把工作區資料夾再改名成 `humanoid_ws`。
+#### walk29h（左右鏡像訓練，從 walk29f model_13499 接著練 1500 it，2026-12-10）
+- 使用者選擇先修偏轉，再做第 2 階段。
+- 新增 `mdp/symmetry_g1.py`：
+  - 給 RSL-RL 的 `symmetry_cfg` 使用（data augmentation），每筆資料也用左右鏡像的版本一起訓練。policy 和 critic 的觀測都鏡像。
+  - 鏡像規則：
+    - lin_vel / gravity 的 y 取負。
+    - ang_vel 的 x、z 取負。
+    - 指令的 vy、wz 取負。
+    - 關節左右對調；roll 和 yaw 關節取負。
+  - 用 URDF 檢查過 13 對關節的軸和角度限制都符合這個規則。
+  - 在環境裡測試：鏡像兩次會回到原值。
+- walk29f 的不對稱程度：|π(鏡像 o) − 鏡像(π(o))| 平均約 0.1（action 單位）。
+- 環境完全照 walk29f；runner 用 `G1Walk29SymPPORunnerCfg`。
+- 開始時 symmetry loss 0.045，每 it 3.98 s（多了鏡像資料，所以較慢）。
+
 ## 教訓
 - 不要只看訓練紀錄的平均值，要用固定起點的診斷來確認。
 - 300 次迭代不夠判斷好壞，G1 大約要 500 次以上才會穩定走路。
