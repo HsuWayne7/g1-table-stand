@@ -31,6 +31,9 @@ parser.add_argument("--balls", type=int, default=5, choices=[1, 5], help="1 = Ba
 parser.add_argument("--seed", type=int, default=0)
 parser.add_argument("--cfg", default=None, help="Env cfg class in --module (default: by --balls, ball1 cfg)")
 parser.add_argument("--module", default="ball_touch_env_cfg", help="Cfg module in humanoid_table (e.g. ball29_env_cfg)")
+parser.add_argument("--search_turn", type=float, default=None,
+                    help="Search rule: ball out of view -> turn in place at this wz (rad/s, -1 = right)")
+parser.add_argument("--stop_center", type=float, default=0.3, help="Search rule stops when the ball is in this middle fraction")
 parser.add_argument("--half_angle", type=float, default=None, help="Override ball direction range +-deg")
 AppLauncher.add_app_launcher_args(parser)
 args_cli = parser.parse_args()
@@ -82,6 +85,13 @@ obs, _ = env.reset()
 policy = torch.jit.load(args_cli.policy, map_location=dev).eval()
 if hasattr(policy, "reset"):
     policy.reset()
+rule = None
+if args_cli.search_turn is not None:
+    from humanoid_table.mdp.search_rule import SearchTurnRule
+
+    rule = SearchTurnRule(env, wz=args_cli.search_turn, stop_center=args_cli.stop_center)
+rule_steps = 0
+rule_late_d, rule_late_a = [], []  # rule active after the ball was first seen: ball distance / angle
 
 done = torch.zeros(N, dtype=torch.bool, device=dev)
 outcome = ["timeout"] * N
@@ -103,11 +113,13 @@ prev_serial = ball.ball_serial.clone()
 g_mov = g_l = g_r = g_fl = 0
 wait_spd = []
 t_all = []  # episode time when the last ball was finished (successful episodes)
+steps_all = 0
 
 with torch.inference_mode():
     for step in range(int(cfg.episode_length_s / env.step_dt) + 5):
         t_now = step * env.step_dt
         live = ~done
+        steps_all += int(live.sum())
         ang, dist = ball_angle()
         gap = ball.touch_gap()
         waiting = ball.waiting
@@ -142,6 +154,12 @@ with torch.inference_mode():
         stand_w += fw[stand].tolist()
 
         actions = policy(obs["policy"], [obs["depth"]])
+        if rule is not None:
+            actions = rule(actions)
+            rule_steps += int((rule.active & live).sum())
+            late = rule.active & live & (t_seen >= 0)
+            rule_late_d += dist[late].tolist()
+            rule_late_a += ang[late].abs().rad2deg().tolist()
         obs, _, term, tout, _ = env.step(actions)
 
         t_end = t_now + env.step_dt
@@ -216,6 +234,13 @@ if g_mov:
 if wait_spd:
     wsp = torch.tensor(wait_spd)
     print(f"while waiting after a touch: speed mean {wsp.mean():.2f} m/s, still (< 0.3) {(wsp < 0.3).float().mean() * 100:.0f} %")
+if rule is not None:
+    print(f"search rule (wz {args_cli.search_turn}) active {rule_steps / max(steps_all, 1) * 100:.0f} % of live steps")
+    if rule_late_d:
+        d, a = torch.tensor(rule_late_d), torch.tensor(rule_late_a)
+        print(f"  after the ball was seen: {len(d) / max(rule_steps, 1) * 100:.0f} % of rule steps, "
+              f"ball dist <1 m {(d < 1).float().mean() * 100:.0f} %, 1-2 m {((d >= 1) & (d < 2)).float().mean() * 100:.0f} %, "
+              f">2 m {(d >= 2).float().mean() * 100:.0f} %; angle mean {a.mean():.0f} deg")
 print("====")
 env.close()
 simulation_app.close()
