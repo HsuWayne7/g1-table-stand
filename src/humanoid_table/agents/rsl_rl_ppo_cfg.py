@@ -179,3 +179,21 @@ class G1Walk29SymPPORunnerCfg(G1Walk29PPORunnerCfg):
         self.algorithm.symmetry_cfg = RslRlSymmetryCfg(
             use_data_augmentation=True, data_augmentation_func=compute_symmetric_states
         )
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Two-layer ball task, stage 2: upper policy (depth CNN) -> velocity command for the frozen walk29f
+# ---------------------------------------------------------------------------------------------------------------
+@configclass
+class G1Ball29PPORunnerCfg(TableStandDepthPPORunnerCfg):
+    experiment_name = "g1_ball29"
+    max_iterations = 2000
+    save_interval = 100
+    num_steps_per_env = 24  # 2.4 s of 10 Hz decisions per rollout (each = 20 physics steps: ~7 s per iteration)
+    obs_groups = {"actor": ["policy", "depth"], "critic": ["critic"]}
+
+    def __post_init__(self):
+        super().__post_init__()
+        self.algorithm.entropy_coef = 0.005
+        # 512 envs x 24 steps / 4 = 3072 depth images per mini-batch (6144 ran out of the 8 GB GPU memory)
+        self.algorithm.num_mini_batches = 4

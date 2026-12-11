@@ -198,6 +198,9 @@ _TASKS = {
     "Isaac-G1-29-Walk-g-Play-v0": ("walk29_env_cfg:G1Walk29gEnvCfg_PLAY", "G1Walk29PPORunnerCfg"),
     "Isaac-G1-29-Walk-h-v0": ("walk29_env_cfg:G1Walk29hEnvCfg", "G1Walk29SymPPORunnerCfg"),
     "Isaac-G1-29-Walk-h-Play-v0": ("walk29_env_cfg:G1Walk29hEnvCfg_PLAY", "G1Walk29SymPPORunnerCfg"),
+    # stage 2 (2026-12-11): upper depth policy -> velocity command for the frozen walk29f
+    "Isaac-G1-29-Ball-v0": ("ball29_env_cfg:G1Ball29EnvCfg", "G1Ball29PPORunnerCfg"),
+    "Isaac-G1-29-Ball-Play-v0": ("ball29_env_cfg:G1Ball29EnvCfg_PLAY", "G1Ball29PPORunnerCfg"),
 }
 
 

@@ -72,12 +72,13 @@ class BallCommand(CommandTerm):
         self.dist_range = tuple(cfg.dist_range)
         self.half_angle = math.radians(cfg.half_angle_deg)
         # proxies
-        names = [p[0] for p in TOUCH_PROXIES]
+        proxies = cfg.touch_proxies if cfg.touch_proxies is not None else TOUCH_PROXIES
+        names = [p[0] for p in proxies]
         uniq = sorted(set(names), key=names.index)
         ids, _ = self.robot.find_bodies(uniq, preserve_order=True)
         self._proxy_body = torch.tensor([ids[uniq.index(nm)] for nm in names], device=dev)
-        self._proxy_off = torch.tensor([p[1] for p in TOUCH_PROXIES], device=dev)
-        self._proxy_r = torch.tensor([p[2] for p in TOUCH_PROXIES], device=dev)
+        self._proxy_off = torch.tensor([p[1] for p in proxies], device=dev)
+        self._proxy_r = torch.tensor([p[2] for p in proxies], device=dev)
         self.metrics["touch_gap"] = torch.zeros(n, device=dev)
         # gait / stop statistics per episode (logged as Metrics/ball/*; no effect on training)
         self._feet_sensor = None
@@ -359,6 +360,8 @@ class BallCommandCfg(CommandTermCfg):
     """> 0 (s): gait clock period (left + right step); the clock stops during the wait. 0 = no clock."""
     gait_stance_frac: float = 0.55
     """Fraction of the period each foot should be on the ground (> 0.5: short double support, no flight)."""
+    touch_proxies: list | None = None
+    """(body, offset, radius) proxy spheres; None = TOUCH_PROXIES (G1 23-DoF minimal bodies)."""
 
 
 def _ball(env: ManagerBasedRLEnv, command_name: str) -> BallCommand:
