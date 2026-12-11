@@ -29,7 +29,9 @@ parser.add_argument("--policy", required=True, help="Exported JIT policy.pt")
 parser.add_argument("--num_envs", type=int, default=200)
 parser.add_argument("--balls", type=int, default=5, choices=[1, 5], help="1 = BallTouch, 5 = BallTouch5")
 parser.add_argument("--seed", type=int, default=0)
-parser.add_argument("--cfg", default=None, help="Env cfg class in ball_touch_env_cfg (default: by --balls, ball1 cfg)")
+parser.add_argument("--cfg", default=None, help="Env cfg class in --module (default: by --balls, ball1 cfg)")
+parser.add_argument("--module", default="ball_touch_env_cfg", help="Cfg module in humanoid_table (e.g. ball29_env_cfg)")
+parser.add_argument("--half_angle", type=float, default=None, help="Override ball direction range +-deg")
 AppLauncher.add_app_launcher_args(parser)
 args_cli = parser.parse_args()
 simulation_app = AppLauncher(args_cli).app
@@ -41,7 +43,9 @@ import torch
 import isaaclab.utils.math as math_utils
 from isaaclab.envs import ManagerBasedRLEnv
 
-from humanoid_table import ball_touch_env_cfg as cfgs
+import importlib
+
+cfgs = importlib.import_module(f"humanoid_table.{args_cli.module}")
 
 if args_cli.cfg:
     cfg = getattr(cfgs, args_cli.cfg)()
@@ -49,6 +53,8 @@ else:
     cfg = (cfgs.BallTouch5EnvCfg_PLAY if args_cli.balls == 5 else cfgs.BallTouchEnvCfg_PLAY)()
 cfg.scene.num_envs = args_cli.num_envs
 cfg.seed = args_cli.seed
+if args_cli.half_angle is not None:
+    cfg.commands.ball.half_angle_deg = args_cli.half_angle
 env = ManagerBasedRLEnv(cfg)
 N, dev = env.num_envs, env.device
 robot = env.scene["robot"]
