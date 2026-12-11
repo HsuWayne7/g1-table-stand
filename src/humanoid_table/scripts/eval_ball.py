@@ -34,6 +34,7 @@ parser.add_argument("--module", default="ball_touch_env_cfg", help="Cfg module i
 parser.add_argument("--search_turn", type=float, default=None,
                     help="Search rule: ball out of view -> turn in place at this wz (rad/s, -1 = right)")
 parser.add_argument("--stop_center", type=float, default=0.3, help="Search rule stops when the ball is in this middle fraction")
+parser.add_argument("--boost_vx", type=float, default=None, help="Speed rule: ball centered and > 1.5 m -> this vx")
 parser.add_argument("--half_angle", type=float, default=None, help="Override ball direction range +-deg")
 AppLauncher.add_app_launcher_args(parser)
 args_cli = parser.parse_args()
@@ -89,7 +90,7 @@ rule = None
 if args_cli.search_turn is not None:
     from humanoid_table.mdp.search_rule import SearchTurnRule
 
-    rule = SearchTurnRule(env, wz=args_cli.search_turn, stop_center=args_cli.stop_center)
+    rule = SearchTurnRule(env, wz=args_cli.search_turn, stop_center=args_cli.stop_center, boost_vx=args_cli.boost_vx)
 rule_steps = 0
 rule_late_d, rule_late_a = [], []  # rule active after the ball was first seen: ball distance / angle
 

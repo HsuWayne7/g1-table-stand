@@ -250,3 +250,45 @@ class G1Ball29EnvCfg_PLAY(G1Ball29EnvCfg):
         self.commands.ball.num_balls = 5
         self.observations.policy.enable_corruption = False
         self.curriculum.ball_area = None
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# ball29b: search rule inside the env + time penalty, all directions from the start (no curriculum).
+# ---------------------------------------------------------------------------------------------------------------
+from .mdp.search_rule import WalkerSearchActionCfg, ball_seeking  # noqa: E402
+
+
+@configclass
+class Ball29bActionsCfg:
+    walk = WalkerSearchActionCfg(policy_path=WALKER_POLICY, ranges=WALKER_RANGES)
+
+
+@configclass
+class G1Ball29bEnvCfg(G1Ball29EnvCfg):
+    """ball29a + search rule (ball out of view -> turn right in place until it is near the middle of the image)
+    + time penalty -1 per second while a ball is waiting to be touched (faster = more reward); balls 1-5 m, all
+    around from the start."""
+
+    actions: Ball29bActionsCfg = Ball29bActionsCfg()
+
+    def __post_init__(self):
+        super().__post_init__()
+        self.curriculum.ball_area = None
+        self.commands.ball.half_angle_deg = 180.0
+        self.rewards.seek_time = RewTerm(func=ball_seeking, weight=-10.0, params={"command_name": "ball"})
+        _obs_actual_command(self)
+
+
+def _obs_actual_command(cfg):
+    """last_command = the command actually sent to the walker (the rule's while searching)."""
+    for g in (cfg.observations.policy, cfg.observations.critic):
+        g.last_command = ObsTerm(func=mdp.last_action, params={"action_name": "walk"})
+
+
+@configclass
+class G1Ball29bEnvCfg_PLAY(G1Ball29EnvCfg_PLAY):
+    actions: Ball29bActionsCfg = Ball29bActionsCfg()
+
+    def __post_init__(self):
+        super().__post_init__()
+        _obs_actual_command(self)
