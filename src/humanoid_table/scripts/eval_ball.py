@@ -35,6 +35,7 @@ parser.add_argument("--search_turn", type=float, default=None,
                     help="Search rule: ball out of view -> turn in place at this wz (rad/s, -1 = right)")
 parser.add_argument("--stop_center", type=float, default=0.3, help="Search rule stops when the ball is in this middle fraction")
 parser.add_argument("--boost_vx", type=float, default=None, help="Speed rule: ball centered and > 1.5 m -> this vx")
+parser.add_argument("--act_noise", type=float, nargs=3, default=None, help="Gaussian action noise std (as in training)")
 parser.add_argument("--half_angle", type=float, default=None, help="Override ball direction range +-deg")
 AppLauncher.add_app_launcher_args(parser)
 args_cli = parser.parse_args()
@@ -115,6 +116,7 @@ g_mov = g_l = g_r = g_fl = 0
 wait_spd = []
 t_all = []  # episode time when the last ball was finished (successful episodes)
 steps_all = 0
+act_sum = torch.zeros(3, device=dev); act_sat = torch.zeros(3, device=dev)
 
 with torch.inference_mode():
     for step in range(int(cfg.episode_length_s / env.step_dt) + 5):
@@ -155,6 +157,9 @@ with torch.inference_mode():
         stand_w += fw[stand].tolist()
 
         actions = policy(obs["policy"], [obs["depth"]])
+        act_sum += actions[live].clamp(-1, 1).sum(0); act_sat += (actions[live].abs() > 1).float().sum(0)
+        if args_cli.act_noise is not None:
+            actions = actions + torch.randn_like(actions) * torch.tensor(args_cli.act_noise, device=dev)
         if rule is not None:
             actions = rule(actions)
             rule_steps += int((rule.active & live).sum())
@@ -207,7 +212,7 @@ print(f"episodes {N}, balls per episode {nb}, episode {cfg.episode_length_s:.0f}
 for o in ("all_done", "timeout", "fell"):
     print(f"  {o:9s}: {sum(x == o for x in outcome) / N * 100:5.1f} %")
 bf = balls_final.float()
-print(f"finished balls / episode: mean {bf.mean():.2f} / {nb}  " + "  ".join(f"{k}:{int((balls_final == k).sum())}" for k in range(nb + 1)))
+print(f"finished balls / episode: mean {bf.mean():.2f} / {nb}  " + "  ".join(f"{k}:{int((balls_final == k).sum())}" for k in range(min(nb, 10) + 1)))
 if records:
     r = torch.tensor(records)
     print(f"time per ball (n={len(r)}): mean {r[:, 0].mean():.2f} s, median {r[:, 0].median():.2f} s, p90 {r[:, 0].quantile(0.9):.2f} s")
@@ -235,6 +240,7 @@ if g_mov:
 if wait_spd:
     wsp = torch.tensor(wait_spd)
     print(f"while waiting after a touch: speed mean {wsp.mean():.2f} m/s, still (< 0.3) {(wsp < 0.3).float().mean() * 100:.0f} %")
+print(f"policy action (clamped) mean {(act_sum / max(steps_all, 1)).tolist()}, |a|>1 {(act_sat / max(steps_all, 1)).tolist()}")
 if rule is not None:
     print(f"search rule (wz {args_cli.search_turn}) active {rule_steps / max(steps_all, 1) * 100:.0f} % of live steps")
     if rule_late_d:
