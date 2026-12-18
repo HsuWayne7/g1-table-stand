@@ -317,3 +317,53 @@ class G1Ball29cEnvCfg_PLAY(G1Ball29bEnvCfg_PLAY):
     def __post_init__(self):
         super().__post_init__()
         _no_wait(self)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# ball29d: no wait (as ball29c) + the search rule uses the head LiDAR (MID-360) instead of the true ball position.
+# ---------------------------------------------------------------------------------------------------------------
+from .mdp.lidar_search import WalkerLidarSearchActionCfg, mid360_cfg  # noqa: E402
+from .robots import G1_29_TORSO_PRIM as _TORSO  # noqa: E402
+
+
+@configclass
+class Ball29dActionsCfg:
+    walk = WalkerLidarSearchActionCfg(policy_path=WALKER_POLICY, ranges=WALKER_RANGES)
+
+
+def _lidar(cfg, upside_down: bool):
+    cfg.scene.lidar = mid360_cfg(
+        "{ENV_REGEX_NS}/Robot/" + _TORSO, vfov=(-7.0, 52.0), upside_down=upside_down
+    )
+    cfg.scene.lidar.update_period = cfg.decimation * cfg.sim.dt
+
+
+@configclass
+class G1Ball29dEnvCfg(G1Ball29cEnvCfg):
+    """LiDAR mounted as in the URDF (upright: about -7..+52 deg)."""
+
+    actions: Ball29dActionsCfg = Ball29dActionsCfg()
+
+    def __post_init__(self):
+        super().__post_init__()
+        _lidar(self, upside_down=False)
+
+
+@configclass
+class G1Ball29dEnvCfg_PLAY(G1Ball29cEnvCfg_PLAY):
+    actions: Ball29dActionsCfg = Ball29dActionsCfg()
+
+    def __post_init__(self):
+        super().__post_init__()
+        _lidar(self, upside_down=False)
+
+
+@configclass
+class G1Ball29dInvEnvCfg_PLAY(G1Ball29cEnvCfg_PLAY):
+    """LiDAR upside down (about -52..+7 deg)."""
+
+    actions: Ball29dActionsCfg = Ball29dActionsCfg()
+
+    def __post_init__(self):
+        super().__post_init__()
+        _lidar(self, upside_down=True)

@@ -116,6 +116,9 @@ g_mov = g_l = g_r = g_fl = 0
 wait_spd = []
 t_all = []  # episode time when the last ball was finished (successful episodes)
 steps_all = 0
+lid_n = lid_found = 0
+lid_err = []
+lid_bin = [[0, 0] for _ in range(4)]
 act_sum = torch.zeros(3, device=dev); act_sat = torch.zeros(3, device=dev)
 
 with torch.inference_mode():
@@ -157,6 +160,17 @@ with torch.inference_mode():
         stand_w += fw[stand].tolist()
 
         actions = policy(obs["policy"], [obs["depth"]])
+        lr = getattr(env.action_manager.get_term("walk"), "_rule", None)
+        if lr is not None and hasattr(lr, "found"):
+            m = live & ~waiting
+            lid_n += int(m.sum())
+            lid_found += int((m & lr.found).sum())
+            mf = m & lr.found
+            if mf.any():
+                lid_err += (math_utils.wrap_to_pi(lr.bearing[mf] - ang[mf])).abs().rad2deg().tolist()
+            for k, (lo, hi) in enumerate(((0, 1), (1, 2), (2, 3.5), (3.5, 99))):
+                mb = m & (dist >= lo) & (dist < hi)
+                lid_bin[k][0] += int(mb.sum()); lid_bin[k][1] += int((mb & lr.found).sum())
         act_sum += actions[live].clamp(-1, 1).sum(0); act_sat += (actions[live].abs() > 1).float().sum(0)
         if args_cli.act_noise is not None:
             actions = actions + torch.randn_like(actions) * torch.tensor(args_cli.act_noise, device=dev)
@@ -248,6 +262,12 @@ if rule is not None:
         print(f"  after the ball was seen: {len(d) / max(rule_steps, 1) * 100:.0f} % of rule steps, "
               f"ball dist <1 m {(d < 1).float().mean() * 100:.0f} %, 1-2 m {((d >= 1) & (d < 2)).float().mean() * 100:.0f} %, "
               f">2 m {(d >= 2).float().mean() * 100:.0f} %; angle mean {a.mean():.0f} deg")
+if lid_n:
+    print(f"lidar: ball found {lid_found / lid_n * 100:.0f} % of seek steps; by distance "
+          + ", ".join(f"{nm} {b[1] / max(b[0], 1) * 100:.0f} %" for nm, b in zip(("<1m", "1-2m", "2-3.5m", ">3.5m"), lid_bin)))
+    if lid_err:
+        e = torch.tensor(lid_err)
+        print(f"  bearing error when found: mean {e.mean():.1f} deg, p90 {e.quantile(0.9):.1f} deg")
 print("====")
 env.close()
 simulation_app.close()
