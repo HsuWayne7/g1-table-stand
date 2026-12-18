@@ -292,3 +292,28 @@ class G1Ball29bEnvCfg_PLAY(G1Ball29EnvCfg_PLAY):
     def __post_init__(self):
         super().__post_init__()
         _obs_actual_command(self)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# ball29c: no wait - the next ball appears as soon as one is touched (user's rule change 2026-12-18).
+# ---------------------------------------------------------------------------------------------------------------
+def _no_wait(cfg):
+    cfg.commands.ball.wait_s = 0.0
+    if hasattr(cfg.rewards, "ball_success"):
+        # +30 at the touch itself (ball_success_after_wait never fires without a wait)
+        cfg.rewards.ball_success = RewTerm(func=table_mdp.ball_success, weight=300.0, params={"command_name": "ball"})
+        cfg.rewards.wait_still = None
+
+
+@configclass
+class G1Ball29cEnvCfg(G1Ball29bEnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        _no_wait(self)
+
+
+@configclass
+class G1Ball29cEnvCfg_PLAY(G1Ball29bEnvCfg_PLAY):
+    def __post_init__(self):
+        super().__post_init__()
+        _no_wait(self)
