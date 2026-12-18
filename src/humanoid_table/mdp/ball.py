@@ -376,7 +376,11 @@ def ball_state(env: ManagerBasedRLEnv, command_name: str) -> torch.Tensor:
         [
             t.command,
             t.touch_gap().unsqueeze(1),
-            (t.wait_left / t.cfg.wait_s if t.cfg.wait_s > 0 else t.hold_time / t.cfg.hold_s).unsqueeze(1),
+            (
+                t.wait_left / t.cfg.wait_s
+                if t.cfg.wait_s > 0
+                else (t.hold_time / t.cfg.hold_s if t.cfg.hold_s > 0 else torch.zeros_like(t.hold_time))
+            ).unsqueeze(1),  # no wait and no hold (ball29c): 0, not 0 / 0
             (t.balls_done.float() / t.cfg.num_balls).unsqueeze(1),
         ],
         dim=1,
