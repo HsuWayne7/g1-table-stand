@@ -207,6 +207,10 @@ _TASKS = {
     "Isaac-G1-29-Ball-c-Play-v0": ("ball29_env_cfg:G1Ball29cEnvCfg_PLAY", "G1Ball29PPORunnerCfg"),
     "Isaac-G1-29-Ball-d-v0": ("ball29_env_cfg:G1Ball29dEnvCfg", "G1Ball29PPORunnerCfg"),
     "Isaac-G1-29-Ball-d-Play-v0": ("ball29_env_cfg:G1Ball29dEnvCfg_PLAY", "G1Ball29PPORunnerCfg"),
+    "Isaac-G1-29-Ball-e-v0": ("ball29_env_cfg:G1Ball29eEnvCfg", "G1Ball29PPORunnerCfg"),
+    "Isaac-G1-29-Ball-e-Play-v0": ("ball29_env_cfg:G1Ball29eEnvCfg_PLAY", "G1Ball29PPORunnerCfg"),
+    "Isaac-G1-29-Ball-f-v0": ("ball29_env_cfg:G1Ball29fEnvCfg", "G1Ball29PPORunnerCfg"),
+    "Isaac-G1-29-Ball-f-Play-v0": ("ball29_env_cfg:G1Ball29fEnvCfg_PLAY", "G1Ball29PPORunnerCfg"),
     "Isaac-G1-29-Ball-d-Inv-Play-v0": ("ball29_env_cfg:G1Ball29dInvEnvCfg_PLAY", "G1Ball29PPORunnerCfg"),
 }
 

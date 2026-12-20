@@ -380,3 +380,68 @@ class G1Ball29dInvEnvCfg_PLAY(G1Ball29cEnvCfg_PLAY):
     def __post_init__(self):
         super().__post_init__()
         _lidar(self, upside_down=True)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# ball29e: real D435 pitch (URDF d435_joint: 0.8308 rad = 47.6 deg down) + upside-down LiDAR search, no wait.
+# ---------------------------------------------------------------------------------------------------------------
+REAL_CAM_PITCH_DEG = math.degrees(0.8307767239493009)
+
+
+def _real_cam(cfg):
+    h = math.radians(REAL_CAM_PITCH_DEG) / 2
+    cfg.scene.depth_camera.offset = cfg.scene.depth_camera.offset.replace(rot=(0.0, math.sin(h), 0.0, math.cos(h)))
+
+
+@configclass
+class G1Ball29eEnvCfg(G1Ball29dEnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        _real_cam(self)
+
+
+@configclass
+class G1Ball29eEnvCfg_PLAY(G1Ball29dEnvCfg_PLAY):
+    def __post_init__(self):
+        super().__post_init__()
+        _real_cam(self)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# ball29f: clutter (walls, boxes, people, pillar, table) seen by the camera and the LiDAR; LiDAR ball detection
+# = small floating object (mdp/lidar_search._floating). The clutter has no collision.
+# ---------------------------------------------------------------------------------------------------------------
+from .mdp.clutter import add_clutter, clutter_targets, place_clutter  # noqa: E402
+
+
+def _clutter(cfg):
+    add_clutter(cfg.scene)
+    cfg.scene.depth_camera.mesh_prim_paths = list(cfg.scene.depth_camera.mesh_prim_paths) + clutter_targets()
+    cfg.scene.lidar.mesh_prim_paths = list(cfg.scene.lidar.mesh_prim_paths) + clutter_targets()
+    cfg.events.place_clutter = EventTerm(func=place_clutter, mode="reset")
+    cfg.actions.walk.detector = "floating"
+
+
+@configclass
+class G1Ball29fEnvCfg(G1Ball29eEnvCfg):
+    def __post_init__(self):
+        super().__post_init__()
+        _clutter(self)
+
+
+@configclass
+class G1Ball29fEnvCfg_PLAY(G1Ball29eEnvCfg_PLAY):
+    """Real camera pitch 47.6 deg + upside-down LiDAR + clutter."""
+
+    def __post_init__(self):
+        super().__post_init__()
+        _clutter(self)
+
+
+@configclass
+class G1Ball29fCam20EnvCfg_PLAY(G1Ball29dEnvCfg_PLAY):
+    """Camera 20 deg (as trained) + upside-down LiDAR + clutter: the detector test without the camera change."""
+
+    def __post_init__(self):
+        super().__post_init__()
+        _clutter(self)
