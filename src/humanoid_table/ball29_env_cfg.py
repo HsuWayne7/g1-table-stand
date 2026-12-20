@@ -520,3 +520,47 @@ class G1Ball29fSolidEnvCfg_PLAY(G1Ball29eEnvCfg_PLAY):
         self.actions.walk.detector = "floating"
         self.commands.ball.clutter_clearance = 0.6
         _clutter_penalties(self)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# ball29h (user's choice 2026-12-20): new upper policy from scratch on the walk29f walker. Empty arena (no clutter),
+# no wait (next ball at the touch), ball center 0.6 .. 1.3 m high, real camera 47.6 deg, upside-down LiDAR.
+# No search rule: the policy sees the depth image + the LiDAR ball (found, bearing, distance) and turns by itself.
+# Balls 1-5 m, all around, from the start (no curriculum). Time penalty -1 / s while a ball is to be found.
+# ---------------------------------------------------------------------------------------------------------------
+from .mdp.obstacle import WalkerLidarObsActionCfg  # noqa: E402
+
+
+@configclass
+class Ball29hActionsCfg:
+    walk = WalkerLidarObsActionCfg(policy_path=WALKER_POLICY, ranges=WALKER_RANGES)
+
+
+def _ball29h(cfg):
+    cfg.curriculum.ball_area = None
+    cfg.commands.ball.half_angle_deg = 180.0
+    cfg.commands.ball.height_range = (0.6, 1.3)
+    _no_wait(cfg)
+    _lidar(cfg, upside_down=True)
+    _real_cam(cfg)
+    for g in (cfg.observations.policy, cfg.observations.critic):
+        g.lidar_ball = ObsTerm(func=lidar_ball_obs)
+    cfg.rewards.seek_time = RewTerm(func=ball_seeking, weight=-10.0, params={"command_name": "ball"})
+
+
+@configclass
+class G1Ball29hEnvCfg(G1Ball29EnvCfg):
+    actions: Ball29hActionsCfg = Ball29hActionsCfg()
+
+    def __post_init__(self):
+        super().__post_init__()
+        _ball29h(self)
+
+
+@configclass
+class G1Ball29hEnvCfg_PLAY(G1Ball29EnvCfg_PLAY):
+    actions: Ball29hActionsCfg = Ball29hActionsCfg()
+
+    def __post_init__(self):
+        super().__post_init__()
+        _ball29h(self)

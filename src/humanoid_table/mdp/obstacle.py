@@ -23,6 +23,7 @@ from isaaclab.sensors import ContactSensorCfg
 from isaaclab.utils.configclass import configclass
 
 from .clutter import clutter_clearance
+from .walker_action import WalkerCommandAction
 from .lidar_search import WalkerLidarSearchAction, WalkerLidarSearchActionCfg, _densest_cluster, _floating, _t
 
 
@@ -91,6 +92,21 @@ class WalkerLidarNavAction(WalkerLidarSearchAction):
         super().process_actions(actions)
 
 
+class WalkerLidarObsAction(WalkerLidarNavAction):
+    """No search rule: the walker gets the policy's command as is; ``scan()`` only feeds the observations."""
+
+    def process_actions(self, actions: torch.Tensor):
+        WalkerCommandAction.process_actions(self, actions)
+
+
+@configclass
+class WalkerLidarObsActionCfg(WalkerLidarSearchActionCfg):
+    class_type: type = WalkerLidarObsAction
+    detector: str = "floating"
+    sectors: int = 16
+    max_range: float = 3.0
+
+
 @configclass
 class WalkerLidarNavActionCfg(WalkerLidarSearchActionCfg):
     class_type: type = WalkerLidarNavAction
@@ -104,14 +120,15 @@ def lidar_ball_obs(env, action_name: str = "walk") -> torch.Tensor:
     """(N, 4): found, sin / cos of the bearing, distance / 5 (all 0 when not found)."""
     s = env.action_manager.get_term(action_name).scan()
     f = s["found"].float()
-    return torch.stack([f, torch.sin(s["bearing"]) * f, torch.cos(s["bearing"]) * f,
-                        (s["dist"] / 5.0).clamp(0, 1) * f], dim=1)
+    out = torch.stack([f, torch.sin(s["bearing"]) * f, torch.cos(s["bearing"]) * f,
+                       (s["dist"] / 5.0).clamp(0, 1) * f], dim=1)
+    return torch.nan_to_num(out, nan=0.0, posinf=0.0, neginf=0.0)
 
 
 def lidar_obstacles(env, action_name: str = "walk") -> torch.Tensor:
     """(N, sectors): nearest obstacle per direction / max_range (1 = nothing within max_range)."""
     s = env.action_manager.get_term(action_name).scan()
-    return s["sectors"] / s["max_range"]
+    return torch.nan_to_num(s["sectors"] / s["max_range"], nan=1.0, posinf=1.0, neginf=0.0)
 
 
 # ------------------------------------------------------------------ rewards

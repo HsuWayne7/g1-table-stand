@@ -178,7 +178,13 @@ with torch.inference_mode():
             for k, (lo, hi) in enumerate(((0, 1), (1, 2), (2, 3.5), (3.5, 99))):
                 mb = live & ~waiting & (dist >= lo) & (dist < hi)
                 cam_bin[k][0] += int(mb.sum()); cam_bin[k][1] += int((mb & vis).sum())
-        lr = getattr(env.action_manager.get_term("walk"), "_rule", None)
+        wt = env.action_manager.get_term("walk")
+        lr = getattr(wt, "_rule", None)
+        if lr is None and hasattr(wt, "scan"):  # no rule (ball29h): the scan the policy sees
+            from types import SimpleNamespace
+
+            sc = wt.scan()
+            lr = SimpleNamespace(found=sc["found"], bearing=sc["bearing"])
         if lr is not None and hasattr(lr, "found"):
             m = live & ~waiting
             lid_n += int(m.sum())
