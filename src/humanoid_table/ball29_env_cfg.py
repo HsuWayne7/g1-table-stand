@@ -340,17 +340,30 @@ def _lidar(cfg, upside_down: bool):
 
 @configclass
 class G1Ball29dEnvCfg(G1Ball29cEnvCfg):
-    """LiDAR mounted as in the URDF (upright: about -7..+52 deg)."""
+    """LiDAR upside down (about -52..+7 deg), as on the real G1 (user checked 2026-12-20; the URDF shows it upright)."""
 
     actions: Ball29dActionsCfg = Ball29dActionsCfg()
 
     def __post_init__(self):
         super().__post_init__()
-        _lidar(self, upside_down=False)
+        _lidar(self, upside_down=True)
 
 
 @configclass
 class G1Ball29dEnvCfg_PLAY(G1Ball29cEnvCfg_PLAY):
+    """LiDAR upside down, as on the real G1."""
+
+    actions: Ball29dActionsCfg = Ball29dActionsCfg()
+
+    def __post_init__(self):
+        super().__post_init__()
+        _lidar(self, upside_down=True)
+
+
+@configclass
+class G1Ball29dUpEnvCfg_PLAY(G1Ball29cEnvCfg_PLAY):
+    """LiDAR upright as in the URDF (about -7..+52 deg): misses near balls; kept for comparison."""
+
     actions: Ball29dActionsCfg = Ball29dActionsCfg()
 
     def __post_init__(self):
@@ -360,7 +373,7 @@ class G1Ball29dEnvCfg_PLAY(G1Ball29cEnvCfg_PLAY):
 
 @configclass
 class G1Ball29dInvEnvCfg_PLAY(G1Ball29cEnvCfg_PLAY):
-    """LiDAR upside down (about -52..+7 deg)."""
+    """Same as G1Ball29dEnvCfg_PLAY (LiDAR upside down); kept so the old task name still works."""
 
     actions: Ball29dActionsCfg = Ball29dActionsCfg()
 

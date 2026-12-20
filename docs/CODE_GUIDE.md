@@ -4,6 +4,10 @@
 檔案都在 `src/humanoid_table/` 底下。實驗結果看 `docs/EXPERIMENTS.md`。
 
 ## 目前最好的版本
+> 2026-12-20 更新：最好的組合改成 ball29b model_3498 + 倒裝雷達找球（`mdp/lidar_search.py`）+ 碰到就出下一顆，
+> 任務 `Isaac-G1-29-Ball-d-Play-v0`：5 顆全完成 99 %，每顆 4.9 秒，5 顆平均 24.4 秒（最快 10.4 秒），跌倒 1 %。
+> 實機 MID-360 是倒裝（URDF 寫正裝，不要照 URDF）。下面是 2026-12-12 的 ball29b 說明（相機 + 往右轉）。
+
 - 模型：`/home/wayne/IsaacLab/logs/rsl_rl/g1_ball29/2026-12-11_20-20-46_ball29b/model_3498.pt`
 - 備份：`assets/policies/ball29b_policy.pt`（.pt 被 .gitignore 排除，只在這台電腦上）
 - 要搭配：`Isaac-G1-29-Ball-b` 環境裡的找球規則 + 走路模型 walk29f（`assets/policies/walk29f_policy.pt`）
