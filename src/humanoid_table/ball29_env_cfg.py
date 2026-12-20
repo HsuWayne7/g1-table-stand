@@ -445,3 +445,78 @@ class G1Ball29fCam20EnvCfg_PLAY(G1Ball29dEnvCfg_PLAY):
     def __post_init__(self):
         super().__post_init__()
         _clutter(self)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# ball29g: solid clutter (the robot is blocked) + the upper policy sees the LiDAR: ball (found, bearing, distance)
+# and the nearest obstacle in 16 directions. Real camera 47.6 deg, upside-down LiDAR, no wait. Penalties for
+# any body touching clutter and for the root coming within 0.4 m of an object or wall.
+# Balls are placed >= 0.6 m from every object; objects 1.8 .. 4.3 m from the env origin (not on the robot).
+# Fine-tuned from ball29b (scripts/pad_checkpoint.py adds zero weights for the new inputs).
+# ---------------------------------------------------------------------------------------------------------------
+from .mdp.obstacle import (  # noqa: E402
+    WalkerLidarNavActionCfg,
+    clutter_contact,
+    clutter_contact_cfg,
+    clutter_proximity,
+    lidar_ball_obs,
+    lidar_obstacles,
+)
+
+
+def _clutter_penalties(cfg):
+    cfg.scene.clutter_contact = clutter_contact_cfg()
+    cfg.scene.clutter_contact.update_period = cfg.sim.dt
+    cfg.rewards.body_contact = RewTerm(func=clutter_contact, weight=-10.0)  # -1 per touched object per 0.1 s
+    cfg.rewards.clutter_near = RewTerm(func=clutter_proximity, weight=-5.0, params={"min_dist": 0.4})
+
+
+@configclass
+class Ball29gActionsCfg:
+    walk = WalkerLidarNavActionCfg(policy_path=WALKER_POLICY, ranges=WALKER_RANGES)
+
+
+def _solid_clutter(cfg):
+    add_clutter(cfg.scene, collision=True)
+    cfg.scene.depth_camera.mesh_prim_paths = list(cfg.scene.depth_camera.mesh_prim_paths) + clutter_targets()
+    cfg.scene.lidar.mesh_prim_paths = list(cfg.scene.lidar.mesh_prim_paths) + clutter_targets()
+    cfg.events.place_clutter = EventTerm(func=place_clutter, mode="reset", params={"r_range": (1.8, 4.3)})
+    cfg.commands.ball.clutter_clearance = 0.6
+    # LiDAR inputs: new terms go after the old ones (pad_checkpoint.py relies on this order)
+    for g in (cfg.observations.policy, cfg.observations.critic):
+        g.lidar_ball = ObsTerm(func=lidar_ball_obs)
+        g.lidar_obstacles = ObsTerm(func=lidar_obstacles)
+    _clutter_penalties(cfg)
+
+
+@configclass
+class G1Ball29gEnvCfg(G1Ball29eEnvCfg):
+    actions: Ball29gActionsCfg = Ball29gActionsCfg()
+
+    def __post_init__(self):
+        super().__post_init__()
+        _solid_clutter(self)
+
+
+@configclass
+class G1Ball29gEnvCfg_PLAY(G1Ball29eEnvCfg_PLAY):
+    actions: Ball29gActionsCfg = Ball29gActionsCfg()
+
+    def __post_init__(self):
+        super().__post_init__()
+        _solid_clutter(self)
+
+
+@configclass
+class G1Ball29fSolidEnvCfg_PLAY(G1Ball29eEnvCfg_PLAY):
+    """Step 1: ball29f (no LiDAR inputs) with solid clutter, for ball29b without retraining."""
+
+    def __post_init__(self):
+        super().__post_init__()
+        add_clutter(self.scene, collision=True)
+        self.scene.depth_camera.mesh_prim_paths = list(self.scene.depth_camera.mesh_prim_paths) + clutter_targets()
+        self.scene.lidar.mesh_prim_paths = list(self.scene.lidar.mesh_prim_paths) + clutter_targets()
+        self.events.place_clutter = EventTerm(func=place_clutter, mode="reset", params={"r_range": (1.8, 4.3)})
+        self.actions.walk.detector = "floating"
+        self.commands.ball.clutter_clearance = 0.6
+        _clutter_penalties(self)

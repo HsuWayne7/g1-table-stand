@@ -121,6 +121,10 @@ lid_err = []
 lid_bin = [[0, 0] for _ in range(4)]
 cam_bin = [[0, 0] for _ in range(4)]
 act_sum = torch.zeros(3, device=dev); act_sat = torch.zeros(3, device=dev)
+# clutter collisions (solid clutter only): any robot body pushed by clutter with > 1 N
+has_clutter = "clutter_contact" in env.scene.sensors
+hit_steps = 0
+hit_ep = torch.zeros(N, dtype=torch.bool, device=dev)
 
 with torch.inference_mode():
     for step in range(int(cfg.episode_length_s / env.step_dt) + 5):
@@ -160,6 +164,12 @@ with torch.inference_mode():
         stand_dx += fdx[stand].tolist()
         stand_w += fw[stand].tolist()
 
+        if has_clutter:
+            from humanoid_table.mdp.obstacle import clutter_touch
+
+            h = live & clutter_touch(env).any(dim=1)
+            hit_steps += int(h.sum())
+            hit_ep |= h
         actions = policy(obs["policy"], [obs["depth"]])
         if "depth_camera" in env.scene.sensors:
             from humanoid_table.mdp.search_rule import ball_in_view
@@ -280,6 +290,9 @@ if lid_n:
         e = torch.tensor(lid_err)
         print(f"  bearing error when found: mean {e.mean():.1f} deg, p90 {e.quantile(0.9):.1f} deg, "
               f"wrong (> 20 deg) {(e > 20).float().mean() * 100:.1f} %")
+if has_clutter:
+    print(f"clutter: robot touching clutter {hit_steps / max(steps_all, 1) * 100:.1f} % of live steps, "
+          f"in {hit_ep.float().mean() * 100:.0f} % of episodes")
 print("====")
 env.close()
 simulation_app.close()

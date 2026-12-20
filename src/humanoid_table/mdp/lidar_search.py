@@ -173,6 +173,7 @@ class LidarSearchRule:
         self.turn_dir = torch.zeros(n, device=dev)  # +1 left, -1 right, 0 policy
         self.found = torch.zeros(n, dtype=torch.bool, device=dev)
         self.bearing = torch.zeros(n, device=dev)
+        self.detect = None  # optional callable -> (found, bearing, dist, n): share one scan with the observations
 
     @property
     def active(self) -> torch.Tensor:
@@ -184,7 +185,10 @@ class LidarSearchRule:
 
     def __call__(self, actions: torch.Tensor) -> torch.Tensor:
         ball = self.env.command_manager.get_term(self.command_name)
-        found, bearing, _, _ = lidar_ball(self.env, self.sensor_name, **self.det)
+        if self.detect is not None:
+            found, bearing, _, _ = self.detect()
+        else:
+            found, bearing, _, _ = lidar_ball(self.env, self.sensor_name, **self.det)
         self.found, self.bearing = found, bearing
         self.since_seen = torch.where(found, torch.zeros_like(self.since_seen), self.since_seen + 1)
         turning = self.turn_dir != 0

@@ -6,6 +6,10 @@ Objects (kinematic, no gravity, no collision), all standing on the floor:
   * boxes of different sizes, cylinders like people (r 0.25 m, 1.7 m) and thin pillars
   * a table (top at 0.75 m on 4 legs): its top edge looks like a floating object - the hard case
 Positions are random at every reset (``place_clutter``), 1.2 .. 4.3 m from the env origin, random yaw.
+
+ball29g: ``add_clutter(scene, collision=True)`` makes them solid (kinematic: the robot is blocked, they do not move);
+``place_clutter`` keeps each object's footprint (``env._clutter_fp``) so balls can be placed clear of it and the
+reward can see how close the robot is (``clutter_clearance``).
 """
 
 from __future__ import annotations
@@ -62,6 +66,11 @@ OBJECTS = {
     "pillar": (_cyl("pillar", 0.08, 2.0, (-3.0, 0.0, 1.0)), 1.0),
     "table_top": (_box("table_top", (1.0, 0.6, 0.04), (0.0, 3.0, 0.75)), 0.75),
 }
+# footprint half sizes (x, y) in the object's frame (cylinders as squares), same order as OBJECTS
+FOOTPRINT_HALF = {
+    "box_s": (0.2, 0.2), "box_m": (0.3, 0.25), "box_l": (0.6, 0.3), "person_a": (0.25, 0.25),
+    "person_b": (0.25, 0.25), "pillar": (0.08, 0.08), "table_top": (0.5, 0.3),
+}
 # table legs follow the top (offsets in the top's frame), 0.73 m high
 TABLE_LEGS = {
     f"table_leg{i}": ((sx * 0.45, sy * 0.25), _box(f"table_leg{i}", (0.04, 0.04, 0.73), (0.0, 3.0, 0.365)))
@@ -69,14 +78,21 @@ TABLE_LEGS = {
 }
 
 
-def add_clutter(scene_cfg):
-    """Add walls, objects and table legs to a scene cfg (as attributes Clutter names)."""
+def add_clutter(scene_cfg, collision: bool = False):
+    """Add walls, objects and table legs to a scene cfg (as attributes Clutter names). ``collision``: solid."""
+
+    def solid(c):
+        if not collision:
+            return c
+        return c.replace(spawn=c.spawn.replace(collision_props=sim_utils.CollisionPropertiesCfg(collision_enabled=True),
+                                               activate_contact_sensors=True))
+
     for k, c in WALLS.items():
-        setattr(scene_cfg, "clutter_" + k, c)
+        setattr(scene_cfg, "clutter_" + k, solid(c))
     for k, (c, _) in OBJECTS.items():
-        setattr(scene_cfg, "clutter_" + k, c)
+        setattr(scene_cfg, "clutter_" + k, solid(c))
     for k, (_, c) in TABLE_LEGS.items():
-        setattr(scene_cfg, "clutter_" + k, c)
+        setattr(scene_cfg, "clutter_" + k, solid(c))
 
 
 def clutter_targets():
@@ -90,7 +106,11 @@ def place_clutter(env, env_ids, r_range=(1.2, 4.3)):
         env_ids = torch.arange(env.num_envs, device=env.device)
     n, dev = len(env_ids), env.device
     origin = env.scene.env_origins[env_ids]
-    for k, (_, zc) in OBJECTS.items():
+    if not hasattr(env, "_clutter_fp"):
+        # (N, K, 3): x, y, yaw of every movable object (world); K in OBJECTS order
+        env._clutter_fp = torch.full((env.num_envs, len(OBJECTS), 3), 1.0e3, device=dev)
+        env._clutter_half = torch.tensor([FOOTPRINT_HALF[k] for k in OBJECTS], device=dev)
+    for j, (k, (_, zc)) in enumerate(OBJECTS.items()):
         obj = env.scene["clutter_" + k]
         r = torch.empty(n, device=dev).uniform_(*r_range)
         a = torch.empty(n, device=dev).uniform_(-math.pi, math.pi)
@@ -99,6 +119,7 @@ def place_clutter(env, env_ids, r_range=(1.2, 4.3)):
                            torch.full((n,), zc, device=dev)], dim=1)
         quat = math_utils.quat_from_euler_xyz(torch.zeros_like(yaw), torch.zeros_like(yaw), yaw)
         obj.write_root_pose_to_sim_index(root_pose=torch.cat([pos, quat], dim=1), env_ids=env_ids)
+        env._clutter_fp[env_ids, j] = torch.stack([pos[:, 0], pos[:, 1], yaw], dim=1)
         if k == "table_top":
             for lk, ((ox, oy), _) in TABLE_LEGS.items():
                 off = torch.tensor([ox, oy, 0.0], device=dev).expand(n, 3)
@@ -106,3 +127,29 @@ def place_clutter(env, env_ids, r_range=(1.2, 4.3)):
                 lp[:, 2] = 0.365
                 env.scene["clutter_" + lk].write_root_pose_to_sim_index(
                     root_pose=torch.cat([lp, quat], dim=1), env_ids=env_ids)
+
+
+def clutter_clearance(env, xy: torch.Tensor, env_ids=None) -> torch.Tensor:
+    """Horizontal distance (m) from points ``xy`` (n, ..., 2, world) to the nearest object footprint or wall.
+    0 inside an object. Large (1e3) before the first ``place_clutter``."""
+    if not hasattr(env, "_clutter_fp"):
+        return torch.full(xy.shape[:-1], 1.0e3, device=xy.device)
+    ids = slice(None) if env_ids is None else env_ids
+    fp = env._clutter_fp[ids]  # (n, K, 3)
+    origin = env.scene.env_origins[ids, :2]
+    extra = xy.dim() - 2
+    shape = (fp.shape[0],) + (1,) * extra
+    p = xy.unsqueeze(-2)  # (n, ..., 1, 2)
+    c = fp[..., :2].view(shape + fp.shape[1:2] + (2,))
+    yaw = fp[..., 2].view(shape + fp.shape[1:2])
+    d = p - c
+    cs, sn = torch.cos(yaw), torch.sin(yaw)
+    lx = (cs * d[..., 0] + sn * d[..., 1]).abs()
+    ly = (-sn * d[..., 0] + cs * d[..., 1]).abs()
+    half = env._clutter_half
+    ex = (lx - half[:, 0]).clamp(min=0)
+    ey = (ly - half[:, 1]).clamp(min=0)
+    obj = torch.hypot(ex, ey).min(dim=-1).values
+    rel = xy - origin.view((fp.shape[0],) + (1,) * extra + (2,))
+    wall = (WALL_HALF - 0.05) - rel.abs().max(dim=-1).values
+    return torch.minimum(obj, wall.clamp(min=0))

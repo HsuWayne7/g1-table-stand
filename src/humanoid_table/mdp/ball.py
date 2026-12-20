@@ -150,7 +150,7 @@ class BallCommand(CommandTerm):
         if n == 0:
             return
         dev = self.device
-        k = 32
+        k = 64
         root = self.robot.data.root_pos_w.torch[env_ids, :2]
         heading = self.robot.data.heading_w.torch[env_ids]
         origin = self._env.scene.env_origins[env_ids, :2]
@@ -161,6 +161,10 @@ class BallCommand(CommandTerm):
         x = root[:, 0:1] + r * torch.cos(a)
         y = root[:, 1:2] + r * torch.sin(a)
         valid = torch.hypot(x - origin[:, 0:1], y - origin[:, 1:2]) < self.cfg.area_radius
+        if self.cfg.clutter_clearance > 0:
+            from .clutter import clutter_clearance
+
+            valid &= clutter_clearance(self._env, torch.stack([x, y], dim=-1), env_ids) > self.cfg.clutter_clearance
         first = torch.argmax(valid.int(), dim=1)
         rows = torch.arange(n, device=dev)
         bx, by = x[rows, first], y[rows, first]
@@ -333,6 +337,8 @@ class BallCommandCfg(CommandTermCfg):
     """Ball center height above the ground."""
     area_radius: float = 4.0
     """Ball centers stay within this distance of the env origin (robots do not walk into other envs)."""
+    clutter_clearance: float = 0.0
+    """> 0 (m): ball center at least this far (horizontally) from every clutter footprint (mdp/clutter.py)."""
     min_dist: float = 1.0
     """Never closer than this to the robot root (also when the curriculum or the area limit shrinks the range)."""
     touch_margin: float = 0.03
