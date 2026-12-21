@@ -564,3 +564,51 @@ class G1Ball29hEnvCfg_PLAY(G1Ball29EnvCfg_PLAY):
     def __post_init__(self):
         super().__post_init__()
         _ball29h(self)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# ball29h2 (user 2026-12-21): ball29h from scratch again + walk the straight line to the ball. When a ball appears
+# the line runs from the robot to it: reward speed toward the ball only while on the line and facing the ball,
+# small penalty for being off the line; the critic gets the offset and the heading error.
+# Balls in front first (curriculum), action std 0.5 (runner G1Ball29h2PPORunnerCfg), time penalty -2 / s.
+# ---------------------------------------------------------------------------------------------------------------
+def _ball29h2(cfg, train: bool):
+    _ball29h(cfg)
+    cfg.observations.critic.ball_line = ObsTerm(func=table_mdp.ball_line_obs, params={"command_name": "ball"})
+    cfg.rewards.seek_time.weight = -2.0
+    cfg.rewards.straight_walk = RewTerm(
+        func=table_mdp.ball_straight_walk, weight=3.0,
+        params={"max_speed": 1.0, "line_std": 0.3, "heading_std": 0.5, "command_name": "ball"},
+    )
+    cfg.rewards.line_dev = RewTerm(
+        func=table_mdp.ball_line_deviation, weight=-1.0, params={"max_dev": 1.0, "command_name": "ball"}
+    )
+    if train:
+        cfg.curriculum.ball_area = CurrTerm(
+            func=table_mdp.BallCurriculum,
+            params={
+                "command_name": "ball",
+                "levels": [(2.5, 30.0), (4.0, 30.0), (5.0, 45.0), (5.0, 90.0), (5.0, 135.0), (5.0, 180.0)],
+                "promote_rate": 0.6,
+                "target_balls": 2,  # promote at ~1.2 balls per 20 s episode
+                "start_level": 0,
+            },
+        )
+
+
+@configclass
+class G1Ball29h2EnvCfg(G1Ball29EnvCfg):
+    actions: Ball29hActionsCfg = Ball29hActionsCfg()
+
+    def __post_init__(self):
+        super().__post_init__()
+        _ball29h2(self, train=True)
+
+
+@configclass
+class G1Ball29h2EnvCfg_PLAY(G1Ball29EnvCfg_PLAY):
+    actions: Ball29hActionsCfg = Ball29hActionsCfg()
+
+    def __post_init__(self):
+        super().__post_init__()
+        _ball29h2(self, train=False)

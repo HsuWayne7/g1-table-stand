@@ -67,6 +67,7 @@ class BallCommand(CommandTerm):
         self.wait_score_n = torch.zeros(n, device=dev)
         self.wait_score = torch.zeros(n, device=dev)  # mean stillness (0..1) of the wait that just ended  # > 0: ball touched and hidden, next ball after the wait
         self.ball_serial = torch.zeros(n, dtype=torch.long, device=dev)  # +1 every time a ball is placed
+        self.line_start = torch.zeros(n, 2, device=dev)  # robot root xy when the current ball appeared
         self.gait_phase = torch.zeros(n, device=dev)  # gait clock 0..1 (gait_period > 0); held at 0 while waiting
         # curriculum-controlled
         self.dist_range = tuple(cfg.dist_range)
@@ -177,6 +178,7 @@ class BallCommand(CommandTerm):
             bx[none], by[none] = fb[:, 0], fb[:, 1]
         bz = torch.empty(n, device=dev).uniform_(*self.cfg.height_range)
         self.ball_pos_w[env_ids] = torch.stack([bx, by, bz], dim=1)
+        self.line_start[env_ids] = root
         pose = torch.zeros(n, 7, device=dev)
         pose[:, :3] = self.ball_pos_w[env_ids]
         pose[:, 6] = 1.0  # identity quaternion (x, y, z, w)
@@ -469,6 +471,46 @@ def ball_heading_tracking(env: ManagerBasedRLEnv, std: float, command_name: str)
     return torch.exp(-torch.square(err) / std**2)
 
 
+# ====================================================================== ball29h2: walk the straight line to the ball
+def _line(t: BallCommand):
+    """Signed lateral offset (m, left > 0) of the root from the line start -> ball, and the heading error (rad)."""
+    root = t.robot.data.root_pos_w.torch[:, :2]
+    a = t.line_start
+    b = t.ball_pos_w[:, :2]
+    u = b - a
+    u = u / torch.linalg.norm(u, dim=1, keepdim=True).clamp(min=1e-6)
+    d = root - a
+    lat = u[:, 0] * d[:, 1] - u[:, 1] * d[:, 0]
+    vec = b - root
+    err = wrap_to_pi(torch.atan2(vec[:, 1], vec[:, 0]) - t.robot.data.heading_w.torch)
+    return lat, err
+
+
+def ball_line_obs(env: ManagerBasedRLEnv, command_name: str) -> torch.Tensor:
+    """Critic (N, 3): lateral offset from the straight line (clamped +-2 m), sin / cos of the heading error."""
+    lat, err = _line(_ball(env, command_name))
+    return torch.stack([lat.clamp(-2.0, 2.0), torch.sin(err), torch.cos(err)], dim=1)
+
+
+def ball_line_deviation(env: ManagerBasedRLEnv, max_dev: float, command_name: str) -> torch.Tensor:
+    """|lateral offset| from the straight line start -> ball (m, capped), while a ball is to be found."""
+    t = _ball(env, command_name)
+    lat, _ = _line(t)
+    return lat.abs().clamp(max=max_dev) * (~t.waiting & ~t.all_done).float()
+
+
+def ball_straight_walk(
+    env: ManagerBasedRLEnv, max_speed: float, line_std: float, heading_std: float, command_name: str
+) -> torch.Tensor:
+    """Speed toward the ball (0..1 of max_speed) x on the line x facing the ball: only paid while moving."""
+    t = _ball(env, command_name)
+    lat, err = _line(t)
+    v = (t.approach_speed() / max_speed).clamp(0.0, 1.0)
+    return v * torch.exp(-torch.square(lat / line_std)) * torch.exp(-torch.square(err / heading_std)) * (
+        ~t.waiting & ~t.all_done
+    ).float()
+
+
 def ball_near_tanh(env: ManagerBasedRLEnv, std: float, command_name: str) -> torch.Tensor:
     """Coarse approach reward: 1 - tanh(max(gap, 0) / std). 0 while waiting for the next ball."""
     t = _ball(env, command_name)
@@ -689,7 +731,7 @@ class BallCurriculum(ManagerTermBase):
 
     def __init__(self, cfg: CurriculumTermCfg, env: ManagerBasedRLEnv):
         super().__init__(cfg, env)
-        self._level = 0
+        self._level = int(cfg.params.get("start_level", 0))
         self._count = 0
         self._sum = 0.0
         self._last = 0.0
@@ -708,6 +750,7 @@ class BallCurriculum(ManagerTermBase):
         levels: list,
         promote_rate: float,
         target_balls: int | None = None,
+        start_level: int = 0,
     ) -> dict[str, float]:
         t = _ball(env, command_name)
         if not self._applied:

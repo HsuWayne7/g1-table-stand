@@ -197,3 +197,12 @@ class G1Ball29PPORunnerCfg(TableStandDepthPPORunnerCfg):
         self.algorithm.entropy_coef = 0.005
         # 512 envs x 24 steps / 4 = 3072 depth images per mini-batch (6144 ran out of the 8 GB GPU memory)
         self.algorithm.num_mini_batches = 4
+
+
+@configclass
+class G1Ball29h2PPORunnerCfg(G1Ball29PPORunnerCfg):
+    """ball29h2: smaller starting action noise (std 0.5): ball29h with 1.0 jittered and learned to stand."""
+
+    def __post_init__(self):
+        super().__post_init__()
+        self.actor.distribution_cfg.init_std = 0.5
