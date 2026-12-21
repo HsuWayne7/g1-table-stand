@@ -612,3 +612,39 @@ class G1Ball29h2EnvCfg_PLAY(G1Ball29EnvCfg_PLAY):
     def __post_init__(self):
         super().__post_init__()
         _ball29h2(self, train=False)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# ball29h3 (user 2026-12-21): ball29h2 from scratch, balls farther (2-7 m: room to speed up) and faster walking:
+# straight-line reward full only at 1.5 m/s (walker max), time penalty -3 / s. Env spacing 16 m, ball area 7 m.
+# The walker (walk29f, max 1.5 m/s) is unchanged.
+# ---------------------------------------------------------------------------------------------------------------
+def _ball29h3(cfg, train: bool):
+    _ball29h2(cfg, train)
+    cfg.scene.env_spacing = 16.0
+    cfg.commands.ball.dist_range = (2.0, 7.0)
+    cfg.commands.ball.area_radius = 7.0
+    cfg.rewards.straight_walk.params["max_speed"] = 1.5
+    cfg.rewards.seek_time.weight = -3.0
+    if train:
+        cfg.curriculum.ball_area.params["levels"] = [
+            (3.5, 30.0), (5.0, 30.0), (7.0, 45.0), (7.0, 90.0), (7.0, 135.0), (7.0, 180.0)
+        ]
+
+
+@configclass
+class G1Ball29h3EnvCfg(G1Ball29EnvCfg):
+    actions: Ball29hActionsCfg = Ball29hActionsCfg()
+
+    def __post_init__(self):
+        super().__post_init__()
+        _ball29h3(self, train=True)
+
+
+@configclass
+class G1Ball29h3EnvCfg_PLAY(G1Ball29EnvCfg_PLAY):
+    actions: Ball29hActionsCfg = Ball29hActionsCfg()
+
+    def __post_init__(self):
+        super().__post_init__()
+        _ball29h3(self, train=False)
